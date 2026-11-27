@@ -160,3 +160,52 @@ def test_core_section_is_pure() -> None:
     found = [token for token in FORBIDDEN_IN_CORE if token in block]
     assert found == [], f"the pure core must not use {found}"
     assert "export const core" in block, "the core object is the last statement of the block"
+
+
+#: OPS-14 part B added the page components BELOW the core. The core is part A's
+#: contract, pinned here byte for byte: the digest is of the text between the two
+#: markers (inclusive) of the file AS COMMITTED in def6106, computed with
+#: `git show def6106:desktop/plugin.js` — never from the working file.
+CORE_SHA256 = "b99c987f43d28db5a8cf59d23f5b4fc1daacbd351f3285a0a52b0f6d09303f24"
+
+
+def core_bytes(text: str) -> bytes:
+    """The delimited core section, both marker lines included."""
+    start = text.find(CORE_BEGIN)
+    assert start != -1, f'the core section marker "{CORE_BEGIN}" is missing'
+    end = text.find(CORE_END, start)
+    assert end != -1, f'the core section is not closed by "{CORE_END}"'
+    return text[start:end + len(CORE_END)].encode("utf-8")
+
+
+def test_core_section_is_byte_identical_to_part_a() -> None:
+    import hashlib
+
+    digest = hashlib.sha256(core_bytes(source())).hexdigest()
+    assert digest == CORE_SHA256, (
+        f"the core section changed: sha256 {digest} != {CORE_SHA256} (part A is frozen)"
+    )
+
+
+def test_plugin_js_uses_no_timers_or_clipboard() -> None:
+    """S5 section 5: refetch on focus and on Refresh, never on a timer."""
+    text = without_comments(source())
+    found = [
+        token
+        for token in ("setInterval", "setTimeout", "requestAnimationFrame",
+                      "navigator.clipboard", "localStorage")
+        if token in text
+    ]
+    assert found == [], f"desktop/plugin.js reaches for {found} outside a comment"
+
+
+def test_reserved_buttons_have_no_handlers() -> None:
+    """S5 section 4: a reserved control is disabled, badged and inert."""
+    text = source()
+    start = text.find("function ReservedButton")
+    assert start != -1, "desktop/plugin.js must define `function ReservedButton`"
+    after = text.find("\nfunction ", start + len("function ReservedButton"))
+    segment = text[start:] if after == -1 else text[start:after]
+    for token in ("onClick", "onMouse", "onKey", "onFocus"):
+        assert token not in segment, f"ReservedButton must carry no {token} handler"
+    assert "disabled: true" in segment, "ReservedButton must render a disabled button"
