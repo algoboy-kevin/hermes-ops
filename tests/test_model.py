@@ -1,0 +1,210 @@
+"""Pure model rules for the `ops` plugin (no sqlite3, no file reads, no Hermes imports).
+
+Each test pins one rule from S1 section 3/5 and the OPS-4 card:
+names, field ownership per verb, coercion, the state machine, mount comparison and
+the key-pointer check (which must never open a file).
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+import model
+
+
+# --- names -------------------------------------------------------------------
+
+def test_validate_name():
+    for good in ("gms-recorder", "abc", "a1-b2"):
+        assert model.validate_name(good) == good
+    for bad in ("ab", "Gms", "a_b", "-ab", "ab-", "a b", "a" * 41):
+        with pytest.raises(model.Refused) as excinfo:
+            model.validate_name(bad)
+        assert excinfo.value.rule == "name", bad
+
+
+# --- field ownership ---------------------------------------------------------
+
+def test_owner_of_partitions_fields():
+    assert set(model.DECLARED).isdisjoint(set(model.OBSERVED))
+    assert model.owner_of("state") == "observed"
+    assert model.owner_of("purpose") == "declared"
+    assert model.owner_of("bogus") is None
+    for name in model.DECLARED:
+        assert model.owner_of(name) == "declared"
+    for name in model.OBSERVED:
+        assert model.owner_of(name) == "observed"
+
+
+def test_check_owner_names_the_owning_verb():
+    with pytest.raises(model.Refused) as excinfo:
+        model.check_owner("state", "set")
+    assert excinfo.value.rule == "wrong_verb"
+    assert excinfo.value.verb == "observe"
+    assert "observe" in str(excinfo.value)
+
+    for field in ("purpose", "key_pointer", "running_rate"):
+        with pytest.raises(model.Refused) as excinfo:
+            model.check_owner(field, "observe")
+        assert excinfo.value.verb == "set", field
+        assert "set" in str(excinfo.value)
+
+    with pytest.raises(model.Refused) as excinfo:
+        model.check_owner("state", "add")
+    assert excinfo.value.verb == "observe"
+
+    for field in model.DECLARED:
+        model.check_owner(field, "set")
+        model.check_owner(field, "add")
+    for field in model.OBSERVED:
+        model.check_owner(field, "observe")
+
+    with pytest.raises(model.Refused) as excinfo:
+        model.check_owner("bogus", "set")
+    assert excinfo.value.rule == "unknown_field"
+    assert "region" in str(excinfo.value)
+
+
+# --- coercion ----------------------------------------------------------------
+
+def test_coerce_enums_and_ranges():
+    assert model.coerce("type", "ec2") == "ec2"
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("type", "vm")
+    assert excinfo.value.rule == "enum"
+
+    assert model.coerce("ssh_port", "22") == 22
+    for bad in ("0", "70000"):
+        with pytest.raises(model.Refused) as excinfo:
+            model.coerce("ssh_port", bad)
+        assert excinfo.value.rule == "range", bad
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("ssh_port", "x")
+    assert excinfo.value.rule == "format"
+
+    assert model.coerce("running_rate", "1.20") == 1.2
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("running_rate", "-1")
+    assert excinfo.value.rule == "range"
+
+    assert model.coerce("launched_at", "2026-11-27T10:00:00Z") == "2026-11-27T10:00:00Z"
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("launched_at", "2026-11-27 10:00")
+    assert excinfo.value.rule == "format"
+
+    assert model.coerce("purpose", "") is None
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("type", "")
+    assert excinfo.value.rule == "missing"
+
+    assert model.coerce("state", "running") == "running"
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("state", "terminated")
+    assert excinfo.value.rule == "enum"
+
+
+# --- state machine -----------------------------------------------------------
+
+def test_check_transition_grid():
+    for old in model.STATES:
+        for new in model.STATES:
+            legal = old == new or new in model.LEGAL_MOVES[old]
+            if legal:
+                model.check_transition(old, new)
+                continue
+            with pytest.raises(model.Refused) as excinfo:
+                model.check_transition(old, new)
+            assert excinfo.value.rule == "transition"
+            message = str(excinfo.value)
+            if old == "destroyed":
+                assert "terminal" in message
+            else:
+                assert any(move in message for move in model.LEGAL_MOVES[old])
+
+
+# --- mounts ------------------------------------------------------------------
+
+def test_mount_flags():
+    rows = [
+        {"product": "gms", "build_tag": "A", "source": "observed"},
+        {"product": "gms", "build_tag": "B", "source": "declared"},
+    ]
+    flags = model.mount_flags(rows)
+    assert flags == [
+        {"product": "gms", "observed": "A", "declared": "B", "status": "mismatch"}
+    ]
+
+    flags = model.mount_flags([
+        {"product": "gms", "build_tag": "A", "source": "observed"},
+        {"product": "gms", "build_tag": "A", "source": "declared"},
+    ])
+    assert flags[0]["status"] == "ok"
+    assert flags[0]["observed"] == "A" and flags[0]["declared"] == "A"
+
+    flags = model.mount_flags([{"product": "gms", "build_tag": "A", "source": "observed"}])
+    assert flags == [{"product": "gms", "observed": "A", "declared": None, "status": "observed"}]
+    flags = model.mount_flags([{"product": "gms", "build_tag": "A", "source": "declared"}])
+    assert flags == [{"product": "gms", "observed": None, "declared": "A", "status": "declared"}]
+
+    flags = model.mount_flags([
+        {"product": "gms", "build_tag": "A", "source": "observed"},
+        {"product": "go-mm-driver", "build_tag": "C", "source": "observed"},
+    ])
+    assert [f["product"] for f in flags] == ["gms", "go-mm-driver"]
+
+
+# --- key pointer -------------------------------------------------------------
+
+def test_key_pointer_finding():
+    calls = []
+
+    def exists(path):
+        calls.append(("exists", path))
+        return False
+
+    def mode(path):
+        calls.append(("mode", path))
+        return 0o644
+
+    finding = model.key_pointer_finding("/kept/missing.pem", exists=exists, mode=mode)
+    assert finding is not None and "missing" in finding
+
+    finding = model.key_pointer_finding(
+        "/kept/present.pem", exists=lambda path: True, mode=lambda path: 0o644
+    )
+    assert finding is not None
+    assert "0o600" in finding and "0o644" in finding
+
+    assert model.key_pointer_finding(
+        "/kept/present.pem", exists=lambda path: True, mode=lambda path: 0o600
+    ) is None
+
+    calls.clear()
+    assert model.key_pointer_finding("my-key-name", exists=exists, mode=mode) is None
+    assert model.key_pointer_finding(None, exists=exists, mode=mode) is None
+    assert calls == []
+
+    seen = []
+    model.key_pointer_finding(
+        "~/.ssh/x.pem", exists=lambda path: seen.append(path) or False, mode=lambda path: 0o600
+    )
+    assert seen and os.path.isabs(seen[0])
+
+
+def test_key_pointer_finding_never_reads_the_file(tmp_path, monkeypatch):
+    key_file = tmp_path / "probe.pem"
+    key_file.write_text("PRIVATE")
+    key_file.chmod(0o600)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("model must never open the key file")
+
+    monkeypatch.setattr("builtins.open", boom)
+
+    assert model.key_pointer_finding(
+        str(key_file),
+        exists=os.path.exists,
+        mode=lambda path: os.stat(path).st_mode & 0o777,
+    ) is None

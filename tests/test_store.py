@@ -1,0 +1,530 @@
+"""Store tests for the `ops` plugin: migrations, writes, log, reads, atomicity.
+
+Every test gets its own tmp_path db and passes explicit `now=` strings, so nothing
+depends on the wall clock. conftest.py already points HERMES_HOME at a temp dir.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+import model
+import store
+
+NOW = "2026-11-27T10:00:00Z"
+T1 = "2026-11-27T11:00:00Z"
+T2 = "2026-11-27T12:00:00Z"
+T3 = "2026-11-27T13:00:00Z"
+T4 = "2026-11-27T14:00:00Z"
+T5 = "2026-11-27T15:00:00Z"
+
+BASE = {"type": "ec2", "account": "prod", "region": "ap-southeast-1", "purpose": "record"}
+
+
+def _db(tmp_path, name="ops.db"):
+    return tmp_path / name
+
+
+def _store(tmp_path, name="ops.db"):
+    return store.connect(_db(tmp_path, name))
+
+
+def _add(con, name="gms-recorder", **extra):
+    fields = dict(BASE)
+    fields.update(extra)
+    return store.add_card(con, name, fields, now=NOW)
+
+
+def _count(con, table):
+    return con.execute("SELECT count(*) FROM %s" % table).fetchone()[0]
+
+
+def _table_names(con):
+    return {
+        row[0]
+        for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+
+
+# --- migrations --------------------------------------------------------------
+
+def test_fresh_store_is_latest_version_with_four_tables(tmp_path):
+    con = _store(tmp_path)
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION == 1
+    assert {"card", "incarnation", "mount", "change_log"} <= _table_names(con)
+    assert list(tmp_path.glob("*.bak*")) == []
+
+
+def test_db_path_under_hermes_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    assert store.db_path() == home / "ops" / "ops.db"
+    con = store.connect()
+    try:
+        assert (home / "ops" / "ops.db").exists()
+    finally:
+        con.close()
+
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    assert str(store.db_path()) == str(Path.home() / ".hermes" / "ops" / "ops.db")
+    assert str(store.db_path()).endswith(".hermes/ops/ops.db")
+
+    monkeypatch.setenv("HERMES_HOME", "")
+    assert str(store.db_path()).endswith(".hermes/ops/ops.db")
+
+
+def test_older_db_is_migrated_with_backup(tmp_path):
+    path = _db(tmp_path)
+    con = store.connect(path)
+    _add(con)
+    con.close()
+
+    v2 = [(2, "test: add column x", lambda c: c.execute("ALTER TABLE card ADD COLUMN x TEXT"))]
+    con = store.connect(path, migrations=store.MIGRATIONS + v2)
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert _count(con, "card") == 1
+        columns = {row[1] for row in con.execute("PRAGMA table_info(card)")}
+        assert "x" in columns
+    finally:
+        con.close()
+
+    backup = path.with_name("ops.db.bak-v1")
+    assert backup.exists()
+    check = sqlite3.connect(str(backup))
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert check.execute("SELECT count(*) FROM card").fetchone()[0] == 1
+    finally:
+        check.close()
+
+
+def test_failed_migration_rolls_back(tmp_path):
+    path = _db(tmp_path)
+    con = store.connect(path)
+    _add(con)
+    con.close()
+
+    def boom(c):
+        c.execute("ALTER TABLE card ADD COLUMN x TEXT")
+        raise RuntimeError("migration exploded")
+
+    with pytest.raises(RuntimeError):
+        store.connect(path, migrations=store.MIGRATIONS + [(2, "test: boom", boom)])
+
+    check = sqlite3.connect(str(path))
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 1
+        columns = {row[1] for row in check.execute("PRAGMA table_info(card)")}
+        assert "x" not in columns
+    finally:
+        check.close()
+    assert path.with_name("ops.db.bak-v1").exists()
+
+
+def test_newer_db_is_refused_and_untouched(tmp_path):
+    path = _db(tmp_path)
+    raw = sqlite3.connect(str(path))
+    raw.execute("CREATE TABLE card (name TEXT)")
+    raw.execute("PRAGMA user_version = %d" % (store.LATEST_VERSION + 1))
+    raw.commit()
+    raw.close()
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    with pytest.raises(store.StoreTooNew) as excinfo:
+        store.connect(path)
+    message = str(excinfo.value)
+    assert str(store.LATEST_VERSION + 1) in message and str(store.LATEST_VERSION) in message
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    assert not path.with_name("ops.db-wal").exists()
+    assert not path.with_name("ops.db-shm").exists()
+
+
+def test_empty_file_is_fresh_and_unversioned_tables_refused(tmp_path):
+    empty = _db(tmp_path, "empty.db")
+    empty.write_bytes(b"")
+    con = store.connect(empty)
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION
+        assert {"card", "incarnation", "mount", "change_log"} <= _table_names(con)
+    finally:
+        con.close()
+
+    stray = _db(tmp_path, "stray.db")
+    raw = sqlite3.connect(str(stray))
+    raw.execute("CREATE TABLE leftovers (x TEXT)")
+    raw.commit()
+    raw.close()
+    before = hashlib.sha256(stray.read_bytes()).hexdigest()
+    with pytest.raises(store.StoreError):
+        store.connect(stray)
+    assert hashlib.sha256(stray.read_bytes()).hexdigest() == before
+
+
+def test_foreign_keys_enforced(tmp_path):
+    con = _store(tmp_path)
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO mount (card, product, build_tag, source, seen_at)"
+            " VALUES ('no-such-card', 'gms', 'abc', 'observed', ?)",
+            (NOW,),
+        )
+
+
+# --- add ---------------------------------------------------------------------
+
+def test_add_card_creates_drafted_and_logs(tmp_path):
+    con = _store(tmp_path)
+    card = _add(con)
+    assert card["name"] == "gms-recorder"
+    assert card["state"] == "drafted"
+    assert card["created_at"] == card["updated_at"] == NOW
+    assert card["keep"] == "keep"
+    assert card["ssh_port"] == 22
+    assert card["last_observed_at"] is None
+
+    log = store.get_log(con, "gms-recorder")
+    assert len(log) == len(BASE) == 4
+    assert {row["field"] for row in log} == set(BASE)
+    assert all(row["kind"] == "add" for row in log)
+    assert all(row["actor"] == "agent" for row in log)
+    assert all(row["old"] is None for row in log)
+
+
+def test_add_refusals_change_nothing(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    cards, log_rows = _count(con, "card"), _count(con, "change_log")
+
+    with pytest.raises(model.Refused) as excinfo:
+        _add(con)
+    assert excinfo.value.rule == "duplicate"
+
+    bad = dict(BASE)
+    del bad["region"]
+    with pytest.raises(model.Refused) as excinfo:
+        store.add_card(con, "other-card", bad, now=NOW)
+    assert excinfo.value.rule == "missing"
+
+    observed = dict(BASE, state="running")
+    with pytest.raises(model.Refused) as excinfo:
+        store.add_card(con, "other-card", observed, now=NOW)
+    assert excinfo.value.rule == "wrong_verb"
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.add_card(con, "Bad_Name", dict(BASE), now=NOW)
+    assert excinfo.value.rule == "name"
+
+    assert _count(con, "card") == cards
+    assert _count(con, "change_log") == log_rows
+
+
+# --- set ---------------------------------------------------------------------
+
+def test_set_card_changes_and_logs(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_log = _count(con, "change_log")
+
+    changes = store.set_card(
+        con, "gms-recorder", {"ssh_port": "2222", "running_rate": "1.20", "purpose": "record"},
+        note="tidy", now=T1,
+    )
+    assert {change["field"] for change in changes} == {"ssh_port", "running_rate"}
+    card = store.get_card(con, "gms-recorder")
+    assert card["ssh_port"] == 2222
+    assert card["running_rate"] == 1.2
+    assert card["updated_at"] == T1
+
+    port_rows = [row for row in store.get_log(con, "gms-recorder") if row["field"] == "ssh_port"]
+    assert len(port_rows) == 1
+    assert port_rows[0]["old"] == "22"
+    assert port_rows[0]["new"] == "2222"
+    assert port_rows[0]["kind"] == "set"
+    assert port_rows[0]["note"] == "tidy"
+    assert _count(con, "change_log") == before_log + 2
+
+    assert store.set_card(con, "gms-recorder", {"ssh_port": "2222"}, now=T2) == []
+    assert _count(con, "change_log") == before_log + 2
+    assert store.get_card(con, "gms-recorder")["updated_at"] == T1
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.set_card(con, "gms-recorder", {"state": "running"}, now=T3)
+    assert excinfo.value.rule == "wrong_verb"
+    assert excinfo.value.verb == "observe"
+    assert store.get_card(con, "gms-recorder")["state"] == "drafted"
+    assert _count(con, "change_log") == before_log + 2
+
+
+# --- observe -----------------------------------------------------------------
+
+def test_observe_requires_how_and_owner(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_log = _count(con, "change_log")
+
+    for blank in ("", "   ", None):
+        with pytest.raises(model.Refused) as excinfo:
+            store.observe_card(con, "gms-recorder", {"state": "running"}, how=blank)
+        assert excinfo.value.rule == "how_required"
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {"purpose": "other"}, how="aws describe")
+    assert excinfo.value.rule == "wrong_verb"
+    assert excinfo.value.verb == "set"
+
+    card = store.get_card(con, "gms-recorder")
+    assert card["state"] == "drafted"
+    assert card["purpose"] == "record"
+    assert card["last_observed_at"] is None
+    assert _count(con, "change_log") == before_log
+
+
+def test_observe_stamps_even_when_unchanged(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    store.observe_card(con, "gms-recorder", {"state": "running"}, how="aws describe", now=T1)
+    after_first = _count(con, "change_log")
+    updated = store.get_card(con, "gms-recorder")["updated_at"]
+    assert updated == T1
+
+    assert store.observe_card(
+        con, "gms-recorder", {"state": "running"}, how="aws describe again", now=T2
+    ) == []
+
+    card = store.get_card(con, "gms-recorder")
+    assert card["last_observed_at"] == T2
+    assert card["last_observed_how"] == "aws describe again"
+    assert card["updated_at"] == updated
+    assert _count(con, "change_log") == after_first
+
+
+def test_state_moves(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+
+    store.observe_card(con, "gms-recorder", {"state": "running"}, how="aws", now=T1)
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {"state": "drafted"}, how="aws", now=T2)
+    assert excinfo.value.rule == "transition"
+
+    store.observe_card(con, "gms-recorder", {"state": "stopped"}, how="aws", now=T2)
+    store.observe_card(con, "gms-recorder", {"state": "running"}, how="aws", now=T3)
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {"state": "terminated"}, how="aws", now=T4)
+    assert excinfo.value.rule == "enum"
+
+    store.observe_card(con, "gms-recorder", {"state": "destroyed"}, how="aws", now=T4)
+    assert store.get_card(con, "gms-recorder")["state"] == "destroyed"
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {"state": "running"}, how="aws", now=T5)
+    assert excinfo.value.rule == "transition"
+
+
+# --- incarnations ------------------------------------------------------------
+
+def test_incarnation_history(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+
+    store.observe_card(
+        con, "gms-recorder", {"state": "running", "address": "1.2.3.4"},
+        how="aws describe", incarnation="i-1", now=T1,
+    )
+    rows = store.get_incarnations(con, "gms-recorder")
+    assert len(rows) == 1
+    assert rows[0]["n"] == 1 and rows[0]["provider_id"] == "i-1"
+    assert rows[0]["started_at"] == T1 and rows[0]["ended_at"] is None
+
+    store.observe_card(con, "gms-recorder", {}, how="aws describe", incarnation="i-1", now=T2)
+    assert len(store.get_incarnations(con, "gms-recorder")) == 1
+
+    store.observe_card(con, "gms-recorder", {}, how="aws describe", incarnation="i-2", now=T3)
+    rows = store.get_incarnations(con, "gms-recorder")
+    assert [row["n"] for row in rows] == [1, 2]
+    assert rows[0]["ended_at"] == T3
+    assert rows[0]["last_address"] == "1.2.3.4"
+    assert rows[1]["provider_id"] == "i-2" and rows[1]["ended_at"] is None
+    assert store.get_card(con, "gms-recorder")["purpose"] == "record"
+
+    log = [row for row in store.get_log(con, "gms-recorder") if row["field"] == "incarnation"]
+    assert len(log) == 3
+    assert {(row["old"], row["new"]) for row in log} == {
+        (None, "i-1"), ("i-1", None), (None, "i-2")
+    }
+
+
+def test_destroy_closes_open_incarnation_and_recreate_needs_state(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    store.observe_card(
+        con, "gms-recorder", {"state": "running", "address": "1.2.3.4"},
+        how="aws describe", incarnation="i-1", now=T1,
+    )
+
+    store.observe_card(con, "gms-recorder", {"state": "destroyed"}, how="aws describe", now=T2)
+    rows = store.get_incarnations(con, "gms-recorder")
+    assert len(rows) == 1
+    assert rows[0]["ended_at"] == T2
+    assert rows[0]["last_address"] == "1.2.3.4"
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {}, how="aws describe", incarnation="i-3", now=T3)
+    assert excinfo.value.rule == "transition"
+    assert store.get_card(con, "gms-recorder")["state"] == "destroyed"
+    assert len(store.get_incarnations(con, "gms-recorder")) == 1
+
+    store.observe_card(
+        con, "gms-recorder", {"state": "running", "address": "5.6.7.8"},
+        how="aws describe", incarnation="i-3", now=T4,
+    )
+    card = store.get_card(con, "gms-recorder")
+    assert card["state"] == "running"
+    assert card["address"] == "5.6.7.8"
+    rows = store.get_incarnations(con, "gms-recorder")
+    assert [row["n"] for row in rows] == [1, 2]
+    assert rows[1]["provider_id"] == "i-3" and rows[1]["ended_at"] is None
+
+
+# --- mounts ------------------------------------------------------------------
+
+def test_mounts_and_mismatch(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+
+    store.set_card(con, "gms-recorder", {}, mounts={"gms": "82ddc55"}, now=T1)
+    store.observe_card(
+        con, "gms-recorder", {"state": "running"}, how="aws describe",
+        mounts={"gms": "9f3a1c2"}, now=T2,
+    )
+
+    mounts = store.get_mounts(con, "gms-recorder")
+    assert [(row["source"], row["build_tag"]) for row in mounts] == [
+        ("declared", "82ddc55"), ("observed", "9f3a1c2"),
+    ]
+    assert all(row["seen_at"] in (T1, T2) for row in mounts)
+
+    flags = model.mount_flags(mounts)
+    assert len(flags) == 1
+    assert flags[0]["product"] == "gms"
+    assert flags[0]["status"] == "mismatch"
+    assert flags[0]["observed"] == "9f3a1c2" and flags[0]["declared"] == "82ddc55"
+
+    store.set_card(con, "gms-recorder", {}, mounts={"go-mm-driver": "abc1234"}, now=T3)
+    assert [row["product"] for row in store.get_mounts(con, "gms-recorder")] == [
+        "gms", "gms", "go-mm-driver",
+    ]
+
+    fields = {row["field"] for row in store.get_log(con, "gms-recorder")}
+    assert {"mount:gms:declared", "mount:gms:observed", "mount:go-mm-driver:declared"} <= fields
+
+
+# --- atomicity ---------------------------------------------------------------
+
+def test_writes_are_atomic(tmp_path, monkeypatch):
+    con = _store(tmp_path)
+    _add(con)
+    before_card = store.get_card(con, "gms-recorder")
+    before_log = store.get_log(con, "gms-recorder")
+
+    with pytest.raises(model.Refused):
+        store.observe_card(
+            con, "gms-recorder", {"address": "9.9.9.9", "cpu_count": "x"},
+            how="aws describe", now=T1,
+        )
+    assert store.get_card(con, "gms-recorder") == before_card
+    assert store.get_log(con, "gms-recorder") == before_log
+
+    real_append = store._append_log
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("log exploded")
+        return real_append(*args, **kwargs)
+
+    monkeypatch.setattr(store, "_append_log", flaky)
+    with pytest.raises(RuntimeError):
+        store.set_card(con, "gms-recorder", {"purpose": "one", "notes": "two"}, now=T2)
+    assert calls["n"] == 2
+    assert store.get_card(con, "gms-recorder") == before_card
+    assert store.get_log(con, "gms-recorder") == before_log
+
+
+# --- reads -------------------------------------------------------------------
+
+def test_get_log_newest_first_and_limit(tmp_path):
+    con = _store(tmp_path)
+    _add(con, "gms-recorder")
+    _add(con, "other-card")
+    store.set_card(con, "gms-recorder", {"purpose": "changed"}, now=T1)
+    store.set_card(con, "other-card", {"purpose": "changed too"}, now=T2)
+
+    everything = store.get_log(con)
+    assert [row["id"] for row in everything] == sorted(
+        [row["id"] for row in everything], reverse=True
+    )
+    assert len(everything) == 8 + 2
+
+    limited = store.get_log(con, limit=3)
+    assert len(limited) == 3
+    assert [row["id"] for row in limited] == [row["id"] for row in everything[:3]]
+
+    mine = store.get_log(con, "gms-recorder")
+    assert mine and all(row["card"] == "gms-recorder" for row in mine)
+    assert set(mine[0]) == {"id", "at", "card", "field", "old", "new", "kind", "actor", "note"}
+
+
+def test_reads_return_plain_dicts(tmp_path):
+    con = _store(tmp_path)
+    _add(con, "gms-recorder")
+    _add(con, "other-card")
+    store.observe_card(
+        con, "gms-recorder", {"state": "running"}, how="aws describe",
+        mounts={"gms": "82ddc55"}, incarnation="i-1", now=T1,
+    )
+    store.observe_card(con, "other-card", {"state": "destroyed"}, how="aws describe", now=T2)
+
+    card = store.get_card(con, "gms-recorder")
+    assert type(card) is dict
+    assert store.get_card(con, "absent-card") is None
+
+    listed = store.list_cards(con)
+    assert [row["name"] for row in listed] == ["gms-recorder"]
+    assert all(type(row) is dict for row in listed)
+
+    kept = store.list_cards(con, include_destroyed=True)
+    assert [row["name"] for row in kept] == ["gms-recorder", "other-card"]
+    assert [row["name"] for row in store.list_cards(con, state="destroyed")] == ["other-card"]
+    assert [row["name"] for row in store.list_cards(con, state="running")] == ["gms-recorder"]
+
+    mounts = store.get_mounts(con, "gms-recorder")
+    assert all(type(row) is dict for row in mounts) and len(mounts) == 1
+    assert set(mounts[0]) == {"product", "build_tag", "source", "seen_at"}
+
+    incarnations = store.get_incarnations(con, "gms-recorder")
+    assert all(type(row) is dict for row in incarnations) and len(incarnations) == 1
+
+    log = store.get_log(con)
+    assert all(type(row) is dict for row in log)
+
+
+def test_no_key_material_in_the_database(tmp_path):
+    key_file = tmp_path / "probe-key.pem"
+    key_file.write_text("KEYFIXTURE-0123456789\n")
+
+    con = store.connect(_db(tmp_path))
+    _add(con, key_pointer=str(key_file))
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    blob = _db(tmp_path).read_bytes()
+    wal = _db(tmp_path).with_name("ops.db-wal")
+    if wal.exists():
+        blob += wal.read_bytes()
+    assert b"KEYFIXTURE-0123456789" not in blob
+    assert str(key_file).encode() in blob
