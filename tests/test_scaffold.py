@@ -70,9 +70,9 @@ def test_register_never_raises_when_the_host_rejects_the_command():
     _load_package().register(Broken())
 
 
-def test_cli_is_a_loud_stub(capsys):
+def test_bare_command_prints_usage(capsys):
     parser = argparse.ArgumentParser(prog="hermes ops")
     register_cli(parser)
     rc = ops_command(parser.parse_args([]))
-    assert rc == NOT_IMPLEMENTED_EXIT == 2
-    assert "NOT IMPLEMENTED" in capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert rc == 0 and "add" in out and "observe" in out
