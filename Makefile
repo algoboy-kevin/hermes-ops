@@ -1,4 +1,4 @@
-.PHONY: help test doctor validate sync link unlink enable disable clean
+.PHONY: help test test-ui doctor validate sync link unlink enable disable clean
 
 PLUGIN_DIR := ops
 DEV_LINK   := $(HOME)/.hermes/plugins/$(PLUGIN_DIR)
@@ -20,6 +20,9 @@ test:
 	else env -u VIRTUAL_ENV -u PYTHONPATH uv run --no-project --with pytest \
 		--with "ruamel.yaml>=0.18,<0.19" --with fastapi --with httpx \
 		--python 3.12 python -m pytest tests -q; fi
+
+test-ui:
+	node --test tests/ui/core.test.mjs
 
 doctor:
 	hermes plugins doctor $(REPO)
