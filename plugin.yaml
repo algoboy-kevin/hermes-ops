@@ -1,0 +1,12 @@
+name: ops
+version: 0.0.0
+description: "Hermes ops plugin (scaffold: no behaviour yet, every verb is a loud stub)."
+author: kevin
+kind: standalone
+requires_hermes: ">=0.21.5"
+platforms:
+  - macos
+  - linux
+  - windows
+provides_tools: []
+provides_hooks: []
