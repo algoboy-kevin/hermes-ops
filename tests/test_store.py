@@ -528,3 +528,112 @@ def test_no_key_material_in_the_database(tmp_path):
         blob += wal.read_bytes()
     assert b"KEYFIXTURE-0123456789" not in blob
     assert str(key_file).encode() in blob
+
+
+# --- write lock (OPS-11) -----------------------------------------------------
+
+def _first_begin_immediate(statements):
+    for index, statement in enumerate(statements):
+        text = " ".join(str(statement).split()).upper()
+        if text.startswith("BEGIN IMMEDIATE"):
+            return index
+    return None
+
+
+def test_writes_take_the_write_lock_first(tmp_path):
+    con = _store(tmp_path)
+    _add(con, "seed-card")
+    calls = [
+        ("add_card", lambda c: store.add_card(c, "lock-card", dict(BASE), now=NOW)),
+        ("set_card", lambda c: store.set_card(c, "seed-card", {"purpose": "changed"}, now=T1)),
+        ("observe_card", lambda c: store.observe_card(
+            c, "seed-card", {"state": "running"}, how="aws describe", now=T2)),
+    ]
+    for label, call in calls:
+        statements = []
+        con.set_trace_callback(statements.append)
+        try:
+            call(con)
+        finally:
+            con.set_trace_callback(None)
+        assert statements, label
+        index = _first_begin_immediate(statements)
+        assert index == 0, "%s: first statement is not BEGIN IMMEDIATE: %r" % (
+            label, statements[:5]
+        )
+        reads_before = [
+            statement for statement in statements[:index]
+            if " ".join(str(statement).split()).upper().startswith("SELECT")
+        ]
+        assert reads_before == [], (label, reads_before)
+
+
+def test_locked_db_refuses_a_second_writer(tmp_path):
+    path = _db(tmp_path)
+    writer = store.connect(path)
+    _add(writer)
+    other = store.connect(path)
+    try:
+        other.execute("PRAGMA busy_timeout = 100")
+        before = _count(other, "change_log")
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                store.observe_card(
+                    other, "gms-recorder", {"state": "running"},
+                    how="aws describe", now=T1,
+                )
+            assert _count(other, "change_log") == before
+        finally:
+            writer.execute("ROLLBACK")
+        store.observe_card(
+            other, "gms-recorder", {"state": "running"}, how="aws describe", now=T1
+        )
+        assert _count(other, "change_log") == before + 1
+        assert store.get_card(other, "gms-recorder")["state"] == "running"
+    finally:
+        other.close()
+        writer.close()
+
+
+def test_refusal_inside_the_lock_leaves_nothing(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_card = store.get_card(con, "gms-recorder")
+    before_log = _count(con, "change_log")
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.set_card(
+            con, "gms-recorder", {"purpose": "changed", "running_rate": "-1"}, now=T1
+        )
+    assert excinfo.value.rule == "range"
+    assert store.get_card(con, "gms-recorder") == before_card
+    assert _count(con, "change_log") == before_log
+    assert before_card["updated_at"] == NOW
+
+    # a refusal raised INSIDE the lock (unknown card) rolls back and releases it
+    with pytest.raises(model.Refused) as excinfo:
+        store.set_card(con, "absent-card", {"purpose": "anything"}, now=T2)
+    assert excinfo.value.rule == "unknown_card"
+    assert con.in_transaction is False
+    assert store.get_card(con, "gms-recorder") == before_card
+    assert _count(con, "change_log") == before_log
+
+    store.set_card(con, "gms-recorder", {"purpose": "changed"}, now=T3)
+    assert store.get_card(con, "gms-recorder")["purpose"] == "changed"
+
+
+def test_count_log(tmp_path):
+    con = _store(tmp_path)
+    _add(con, "gms-recorder")
+    _add(con, "other-card")
+
+    assert store.count_log(con) == len(store.get_log(con, limit=10 ** 6)) == 8
+    assert store.count_log(con, "gms-recorder") == len(
+        store.get_log(con, "gms-recorder", limit=10 ** 6)
+    ) == 4
+    assert store.count_log(con, "absent-card") == 0
+
+    store.set_card(con, "gms-recorder", {"purpose": "changed"}, now=T1)
+    assert store.count_log(con, "gms-recorder") == 5
+    assert store.count_log(con) == 9

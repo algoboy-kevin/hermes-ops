@@ -240,13 +240,15 @@ def add_card(con: sqlite3.Connection, name, fields, *, actor="agent", note=None,
     for required in ("type", "account", "region"):
         if values.get(required) is None:
             raise model.Refused("missing", "%s is required" % required, field=required)
-    if _card_row(con, name) is not None:
-        raise model.Refused("duplicate", "card %r already exists" % (name,), field="name")
 
     columns = {"name": name, "state": "drafted", "created_at": stamp, "updated_at": stamp}
     columns.update(values)
-    con.execute("BEGIN")
+    # The write lock is taken BEFORE the first read: a duplicate check outside it could
+    # pass on a row another process is about to insert.
+    con.execute("BEGIN IMMEDIATE")
     try:
+        if _card_row(con, name) is not None:
+            raise model.Refused("duplicate", "card %r already exists" % (name,), field="name")
         con.execute(
             "INSERT INTO card (%s) VALUES (%s)"
             % (", ".join(columns), ", ".join("?" * len(columns))),
@@ -266,7 +268,6 @@ def set_card(con: sqlite3.Connection, name, fields, *, mounts=None, actor="agent
              note=None, now=None) -> list:
     """Write declared fields (and declared mounts); log only what really changed."""
     stamp = now or now_utc()
-    row = _require_card(con, name)
     values = {}
     for field, raw in dict(fields or {}).items():
         model.check_owner(field, "set")
@@ -276,8 +277,9 @@ def set_card(con: sqlite3.Connection, name, fields, *, mounts=None, actor="agent
         mount_values[product] = _mount_tag(product, tag)
 
     changes = []
-    con.execute("BEGIN")
+    con.execute("BEGIN IMMEDIATE")
     try:
+        row = _require_card(con, name)
         for field, value in values.items():
             old = row[field]
             if old == value:
@@ -309,7 +311,6 @@ def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
         raise model.Refused("how_required", "observe needs --how: say how the facts were seen",
                             field="how")
     how_text = str(how)
-    row = _require_card(con, name)
     values = {}
     for field, raw in dict(fields or {}).items():
         model.check_owner(field, "observe")
@@ -323,22 +324,23 @@ def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
         provider_id = str(incarnation).strip()
 
     new_state = values.get("state")
-    old_state = row["state"]
-    if provider_id is not None and old_state == "destroyed":
-        if new_state not in ("running", "stopped"):
-            raise model.Refused(
-                "transition",
-                "card %r is destroyed: a new incarnation needs state running or stopped"
-                % (name,),
-                field="state", verb="observe",
-            )
-    elif new_state is not None:
-        model.check_transition(old_state, new_state)
-
-    effective_address = values.get("address", row["address"])
     changes = []
-    con.execute("BEGIN")
+    con.execute("BEGIN IMMEDIATE")
     try:
+        row = _require_card(con, name)
+        old_state = row["state"]
+        if provider_id is not None and old_state == "destroyed":
+            if new_state not in ("running", "stopped"):
+                raise model.Refused(
+                    "transition",
+                    "card %r is destroyed: a new incarnation needs state running or stopped"
+                    % (name,),
+                    field="state", verb="observe",
+                )
+        elif new_state is not None:
+            model.check_transition(old_state, new_state)
+
+        effective_address = values.get("address", row["address"])
         if provider_id is not None:
             open_row = _open_incarnation(con, name)
             if open_row is None:
@@ -456,3 +458,12 @@ def get_log(con: sqlite3.Connection, name=None, limit=50) -> list:
         )
         params = (name, limit)
     return [dict(row) for row in con.execute(sql, params)]
+
+
+def count_log(con: sqlite3.Connection, name=None) -> int:
+    """How many change_log rows exist: for one card, or for the whole store."""
+    if name is None:
+        return con.execute("SELECT count(*) FROM change_log").fetchone()[0]
+    return con.execute(
+        "SELECT count(*) FROM change_log WHERE card = ?", (name,)
+    ).fetchone()[0]
