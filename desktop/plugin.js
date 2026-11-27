@@ -35,6 +35,7 @@ import {
   EmptyState,
   ErrorState,
   Loader,
+  MessageTextContent,
   PALETTE_AREA,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
@@ -349,6 +350,215 @@ export const core = {
 }
 // ===== end core =====
 
+// ===== dialog model (pure, exported for tests) =====
+/* The card dialog's pure half (S5 section 3): every string the dialog shows, derived from
+ * one `GET /cards/{name}` payload. Self-contained like the core above — no React, no SDK,
+ * no fetch, no DOM, no clock (`now` is a parameter) — and the `dialogModel` export is its
+ * last statement, so tests/ui/dialog.test.mjs can cut it out and pin it. */
+
+const DASH = "-"
+
+/** The empty sentence of each section (S5 section 3): notes names the command to fill it. */
+const EMPTY = {
+  notes: (name) => "No notes yet. The agent adds them with `hermes ops set " + name + " --notes ...`.",
+  mounts: "No product recorded on this card.",
+  activity: "No activity yet.",
+  actions: "Planned for v0.2.0. These do nothing yet."
+}
+
+/** A read-only page's "-": null, undefined and "" all read as the same empty. */
+function shown(value) {
+  if (value === null || value === undefined || value === "") return DASH
+  return String(value)
+}
+
+/** "running" reads as "Running", the same capitals the page's chips use. */
+function capitalised(state) {
+  if (state === null || state === undefined || state === "") return "Unknown"
+  const text = String(state)
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "just now", "12m ago", "3h ago", "2d ago"; a missing or unusable stamp reads "-". */
+function relativeTime(iso, nowMs) {
+  if (iso === null || iso === undefined || iso === "") return DASH
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return DASH
+  const seconds = Math.floor((nowMs - parsed) / 1000)
+  if (seconds < 60) return "just now"
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m ago"
+  if (seconds < 86400) return Math.floor(seconds / 3600) + "h ago"
+  return Math.floor(seconds / 86400) + "d ago"
+}
+
+/** Observed before declared when one product has both rows. */
+function sourceRank(source) {
+  return source === "observed" ? 0 : 1
+}
+
+/** One row per mount: product ascending, then source; a mismatch row carries both tags. */
+function mountRows(card) {
+  const current = card || {}
+  const mounts = Array.isArray(current.mounts) ? current.mounts.slice() : []
+  const flags = Array.isArray(current.mismatch) ? current.mismatch : []
+  const flagOf = new Map(flags
+    .filter((flag) => flag && flag.product)
+    .map((flag) => [flag.product, flag]))
+  mounts.sort((left, right) => {
+    if (left.product < right.product) return -1
+    if (left.product > right.product) return 1
+    return sourceRank(left.source) - sourceRank(right.source)
+  })
+  return mounts.map((row) => {
+    const flag = flagOf.get(row.product) || null
+    return {
+      product: row.product,
+      build_tag: row.build_tag,
+      source: row.source,
+      seen_at: row.seen_at,
+      mismatch: Boolean(flag),
+      tags: flag ? "observed " + flag.observed + " != declared " + flag.declared : ""
+    }
+  })
+}
+
+/** The activity rows, in the order the API sent them (newest first). */
+function logRows(log, nowMs) {
+  const rows = Array.isArray(log) ? log : []
+  return rows.map((row) => ({
+    id: row.id,
+    when: relativeTime(row.at, nowMs),
+    at: row.at,
+    kind: row.kind,
+    actor: row.actor,
+    text: shown(row.field) + ": " + shown(row.old) + " -> " + shown(row.new),
+    note: row.note || ""
+  }))
+}
+
+/** The line under the activity list when the API holds more rows than it sent. */
+function logFooter(name, shownCount, total) {
+  if (total === null || total === undefined || total <= shownCount) return ""
+  return "Showing the latest " + shownCount + " of " + total + ". Read the rest with: " +
+    "hermes ops log " + name + " --limit " + total
+}
+
+/** "$1.20/day"; "?" when the state has no stored rate. */
+function money(value) {
+  if (value === null || value === undefined) return "?"
+  return "$" + Number(value).toFixed(2) + "/day"
+}
+
+/** "4", "8192 MB", "40 GB": the number rows of the rail, with their unit. */
+function measured(value, unit) {
+  if (value === null || value === undefined || value === "") return DASH
+  return String(value) + (unit ? " " + unit : "")
+}
+
+/** "user:port"; "-" only when neither side of the login is known. */
+function loginText(card) {
+  const noUser = card.login_user === null || card.login_user === undefined
+  const noPort = card.ssh_port === null || card.ssh_port === undefined
+  if (noUser && noPort) return DASH
+  return (card.login_user || DASH) + ":" + (noPort ? DASH : card.ssh_port)
+}
+
+/** Both stored rates and their source, or "-" when the card has neither. */
+function ratesText(card) {
+  const noRunning = card.running_rate === null || card.running_rate === undefined
+  const noStopped = card.stopped_rate === null || card.stopped_rate === undefined
+  if (noRunning && noStopped) return DASH
+  const source = card.rate_source ? " (" + card.rate_source + ")" : ""
+  return money(card.running_rate) + " running \u00b7 " + money(card.stopped_rate) +
+    " stopped" + source
+}
+
+/** "1 · d-1 · started <iso>"; "0" when the card never had an incarnation. */
+function incarnationText(incarnations) {
+  const rows = Array.isArray(incarnations) ? incarnations : []
+  if (rows.length === 0) return "0"
+  const open = rows.filter((row) => row && (row.ended_at === null || row.ended_at === undefined))
+  const current = open.length ? shown(open[open.length - 1].provider_id) : "none open"
+  const last = rows[rows.length - 1] || {}
+  return rows.length + " \u00b7 " + current + " \u00b7 started " + shown(last.started_at)
+}
+
+/**
+ * The metadata rail in S5 section 3's order. `title` is the raw ISO behind a relative time
+ * (the tooltip); every other row has "".
+ */
+function factRows(detail, nowMs) {
+  const payload = detail || {}
+  const card = payload.card || {}
+  return [
+    { key: "state", label: "State", value: capitalised(card.state), title: "" },
+    { key: "type", label: "Type", value: shown(card.type), title: "" },
+    { key: "account", label: "Account", value: shown(card.account), title: "" },
+    { key: "region", label: "Region", value: shown(card.region), title: "" },
+    { key: "size_slug", label: "Size", value: shown(card.size_slug), title: "" },
+    { key: "cpu_count", label: "CPU", value: measured(card.cpu_count, ""), title: "" },
+    { key: "ram_mb", label: "RAM", value: measured(card.ram_mb, "MB"), title: "" },
+    {
+      key: "storage_gb", label: "Storage (provisioned)",
+      value: measured(card.storage_gb, "GB"), title: ""
+    },
+    { key: "disk_used_gb", label: "Disk used", value: measured(card.disk_used_gb, "GB"), title: "" },
+    { key: "address", label: "Address", value: shown(card.address), title: "" },
+    { key: "route", label: "Route", value: shown(card.route), title: "" },
+    { key: "login", label: "Login", value: loginText(card), title: "" },
+    { key: "key_pointer", label: "Key pointer", value: shown(card.key_pointer), title: "" },
+    { key: "keep", label: "Keep", value: shown(card.keep), title: "" },
+    { key: "rates", label: "Rates", value: ratesText(card), title: "" },
+    { key: "dollars", label: "$/day now", value: money(card.dollars_per_day), title: "" },
+    {
+      key: "observed", label: "Last observed", value: shown(card.observed_text),
+      title: card.last_observed_at || ""
+    },
+    { key: "how", label: "How observed", value: shown(card.last_observed_how), title: "" },
+    {
+      key: "incarnations", label: "Incarnations",
+      value: incarnationText(payload.incarnations), title: ""
+    },
+    {
+      key: "created", label: "Created", value: relativeTime(card.created_at, nowMs),
+      title: card.created_at || ""
+    },
+    {
+      key: "updated", label: "Updated", value: relativeTime(card.updated_at, nowMs),
+      title: card.updated_at || ""
+    }
+  ]
+}
+
+/** The dialog's header name/type and its title row. */
+function dialogTitle(detail) {
+  const card = (detail && detail.card) || {}
+  return {
+    name: shown(card.name),
+    state: card.state,
+    type: shown(card.type),
+    purpose: card.purpose || ""
+  }
+}
+
+/** Escape closes the dialog; nothing else does (S5 section 3). */
+function isCloseKey(key) {
+  return key === "Escape"
+}
+
+export const dialogModel = {
+  DASH,
+  EMPTY,
+  relativeTime,
+  mountRows,
+  logRows,
+  logFooter,
+  factRows,
+  dialogTitle,
+  isCloseKey
+}
+// ===== end dialog model =====
+
 /*
  * The page (OPS-14 part B): header band, one tab strip, the status chips with their tallies,
  * the funnel filter, the tile grid, the empty/error/loading frames and the refresh rules.
@@ -382,6 +592,14 @@ const UI = {
 const trackStyle = { background: "var(--ui-bg-tertiary)" }
 const mutedText = { fontSize: 11.5, color: UI.quaternary }
 const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }
+/** A section heading inside the card dialog: small, quiet, upper-cased. */
+const sectionLabel = {
+  fontSize: 10,
+  fontWeight: 600,
+  textTransform: "uppercase",
+  letterSpacing: "0.04em",
+  color: UI.quaternary
+}
 
 /** What the error frame tells an owner whose plugin just changed (S5 section 5). */
 const RESTART_HINT = "If this page was just updated, quit and reopen Hermes:" +
@@ -672,12 +890,302 @@ function Tile({ card, onSelect }) {
         : null))
 }
 
-/** The card dialog (S5 section 3) is OPS-15's: until then it renders nothing at all. */
+/**
+ * The card dialog (S5 section 3): the card on the left — title, notes, mounts, activity —
+ * and its facts, edit command and the reserved v0.2.0 actions on the right, read-only. It
+ * reads ONE `GET /cards/{name}`; the Copy button is the only other side effect.
+ *
+ * Geometry follows the product page's DocModal; every string comes from `dialogModel`
+ * above, so the dialog cannot invent a fact.
+ */
 function CardDialog({ ctx, name, onClose }) {
-  void ctx
-  void name
-  void onClose
-  return null
+  const [detail, setDetail] = useState(null)
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [copied, setCopied] = useState(false)
+  const command = (detail && detail.command) || ""
+
+  // One GET per (ctx, name). `alive` is false once this run is over, so a late answer for
+  // a previous name — or one that lands after unmount — cannot touch the dialog.
+  useEffect(() => {
+    let alive = true
+    setDetail(null)
+    setError("")
+    setLoading(true)
+    Promise.resolve(ctx.rest(core.cardPath(name)))
+      .then((payload) => {
+        if (!alive) return
+        setDetail(payload || null)
+      })
+      .catch((problem) => {
+        if (!alive) return
+        setError(core.errorMessage(problem))
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => { alive = false }
+  }, [ctx, name])
+
+  // Escape closes it (S5 section 3); the listener leaves with the component.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
+    const onKey = (event) => { if (dialogModel.isCloseKey(event.key)) onClose() }
+    window.addEventListener("keydown", onKey)
+    return () => { window.removeEventListener("keydown", onKey) }
+  }, [onClose])
+
+  // The page's one and only clipboard write (S5 section 3): the command, on the click.
+  const copy = () => {
+    try {
+      if (typeof navigator !== "undefined") navigator.clipboard.writeText(command)
+      setCopied(true)
+    } catch (failure) {
+      setCopied(false)
+    }
+  }
+
+  const nowMs = Date.now()
+  const title = detail ? dialogModel.dialogTitle(detail) : null
+  const facts = detail ? dialogModel.factRows(detail, nowMs) : []
+  const mounts = detail ? dialogModel.mountRows(detail.card) : []
+  const activity = detail ? dialogModel.logRows(detail.log, nowMs) : []
+  const footer = detail ? dialogModel.logFooter(name, activity.length, detail.log_total) : ""
+
+  return h("div", {
+    "data-testid": "dialog-backdrop",
+    onClick: (event) => { if (event.target === event.currentTarget) onClose() },
+    style: {
+      position: "fixed", inset: 0, zIndex: 60, background: "rgba(0, 0, 0, 0.45)",
+      display: "grid", placeItems: "center", padding: 24
+    }
+  },
+    h("div", {
+      "data-testid": "card-dialog",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "card",
+      style: {
+        width: "min(1180px, 92vw)", height: "min(780px, 88vh)", display: "flex",
+        flexDirection: "column", background: "var(--ui-bg-elevated)",
+        border: "1px solid " + UI.stroke, borderRadius: 10,
+        boxShadow: "0 24px 60px rgba(0, 0, 0, 0.35)", overflow: "hidden"
+      }
+    },
+
+      // header band: the mono name, the type, the close button
+      h("div", {
+        style: {
+          display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
+          borderBottom: "1px solid " + UI.stroke
+        }
+      },
+        h("span", {
+          "data-testid": "dialog-name",
+          style: { ...mono, fontSize: 11, color: UI.quaternary }
+        }, name),
+        h("span", {
+          "data-testid": "dialog-type",
+          style: { ...mono, fontSize: 10, color: UI.quaternary }
+        }, title ? title.type : ""),
+        h("button", {
+          type: "button",
+          "data-testid": "dialog-close",
+          "aria-label": "close card",
+          onClick: onClose,
+          style: {
+            marginLeft: "auto", display: "grid", placeItems: "center", width: 26, height: 26,
+            borderRadius: 4, border: 0, background: "transparent", color: UI.tertiary,
+            cursor: "pointer"
+          }
+        }, h(Codicon, { name: "close", size: "0.9rem" }))),
+
+      h("div", { style: { display: "flex", minHeight: 0, flex: 1 } },
+        h("div", {
+          "data-testid": "dialog-body",
+          style: { flex: 1, minWidth: 0, overflow: "auto", padding: "22px 30px 36px" }
+        },
+          loading && !detail ? h("div", { "data-testid": "dialog-loading" }, h(Loader, null)) : null,
+
+          error
+            ? h("div", { "data-testid": "dialog-error" },
+              h(ErrorState, {
+                title: "The card could not be loaded",
+                message: error,
+                description: RESTART_HINT
+              }))
+            : null,
+
+          detail ? [
+            h("div", {
+              key: "title",
+              style: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 4px" }
+            },
+              h("h2", {
+                "data-testid": "dialog-title",
+                style: { fontSize: 22, fontWeight: 650, lineHeight: 1.25, margin: 0 }
+              }, title.name),
+              h("span", {
+                "data-testid": "dialog-state",
+                style: {
+                  display: "inline-flex", alignItems: "center", gap: 5, borderRadius: 999,
+                  background: UI.chip, padding: "2px 8px", fontSize: 10.5, fontWeight: 600,
+                  color: core.stateColor(title.state)
+                }
+              },
+                h("span", {
+                  style: {
+                    width: 6, height: 6, borderRadius: 999, display: "inline-block",
+                    background: core.stateColor(title.state)
+                  }
+                }),
+                core.stateLabel(title.state))),
+
+            title.purpose
+              ? h("div", { key: "purpose", "data-testid": "dialog-purpose", style: mutedText },
+                title.purpose)
+              : null,
+
+            h("div", { key: "notes-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Notes"),
+            h("div", { key: "notes", "data-testid": "dialog-notes" },
+              detail.card.notes
+                ? h(MessageTextContent, { text: detail.card.notes })
+                : h("div", { style: mutedText }, dialogModel.EMPTY.notes(name))),
+
+            h("div", { key: "mounts-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Mounts"),
+            h("div", { key: "mounts" },
+              mounts.length
+                ? mounts.map((row) => h("div", {
+                  key: row.product + ":" + row.source,
+                  "data-testid": "mount-row",
+                  style: { display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12 }
+                },
+                  h("span", { style: { ...mono, color: UI.text } }, row.product + "@" + row.build_tag),
+                  h("span", { style: { ...mutedText, whiteSpace: "nowrap" } }, row.source),
+                  h("span", { style: { ...mutedText, whiteSpace: "nowrap" } },
+                    dialogModel.relativeTime(row.seen_at, nowMs)),
+                  row.mismatch
+                    ? h("span", {
+                      "data-testid": "mount-mismatch",
+                      style: { fontSize: 10.5, fontWeight: 600, color: "#f85149" }
+                    }, row.tags)
+                    : null))
+                : h("div", { style: mutedText }, dialogModel.EMPTY.mounts)),
+
+            h("div", { key: "activity-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Activity"),
+            h("div", { key: "activity" },
+              activity.length
+                ? activity.map((row) => h("div", {
+                  key: row.id,
+                  "data-testid": "activity-row",
+                  style: {
+                    display: "flex", flexDirection: "column", gap: 2, padding: "5px 0",
+                    borderTop: "1px solid " + UI.stroke
+                  }
+                },
+                  h("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 } },
+                    h("span", {
+                      title: row.at || "",
+                      style: {
+                        ...mono, fontSize: 10.5, color: UI.quaternary, whiteSpace: "nowrap"
+                      }
+                    }, row.when),
+                    h("span", {
+                      "data-testid": "activity-kind",
+                      style: {
+                        borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10,
+                        color: UI.tertiary
+                      }
+                    }, row.kind || ""),
+                    h("span", { style: { ...mutedText, whiteSpace: "nowrap" } }, row.actor || ""),
+                    h("span", {
+                      "data-testid": "activity-text",
+                      style: { ...mono, fontSize: 11, color: UI.text, wordBreak: "break-word" }
+                    }, row.text)),
+                  row.note
+                    ? h("div", { "data-testid": "activity-note", style: mutedText }, row.note)
+                    : null))
+                : h("div", { style: mutedText }, dialogModel.EMPTY.activity)),
+
+            footer
+              ? h("div", { key: "footer", "data-testid": "activity-footer", style: { ...mutedText, marginTop: 8 } },
+                footer)
+              : null
+          ] : null),
+
+        detail
+          ? h("aside", {
+            "data-testid": "dialog-meta",
+            "aria-label": "card metadata",
+            style: {
+              width: "18rem", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
+              overflow: "auto", padding: "16px 14px"
+            }
+          },
+            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+              facts.map((row) => h("div", {
+                key: row.key,
+                "data-testid": "fact-row",
+                "data-key": row.key,
+                style: { display: "grid", gridTemplateColumns: "104px minmax(0, 1fr)", gap: 8 }
+              },
+                h("span", { "data-testid": "fact-label", style: sectionLabel }, row.label),
+                h("span", {
+                  "data-testid": "fact-value",
+                  title: row.title || undefined,
+                  style: { fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                },
+                  row.key === "state"
+                    ? h("span", {
+                      style: {
+                        display: "inline-flex", alignItems: "center", gap: 4,
+                        color: core.stateColor(detail.card.state)
+                      }
+                    },
+                      h("span", {
+                        style: {
+                          width: 6, height: 6, borderRadius: 999, display: "inline-block",
+                          background: core.stateColor(detail.card.state)
+                        }
+                      }),
+                      row.value)
+                    : row.value)))),
+
+            h("div", null,
+              h("div", { style: { ...sectionLabel, margin: "16px 0 6px" } }, "Edit with"),
+              h("div", {
+                style: {
+                  display: "flex", alignItems: "center", gap: 8, border: "1px solid " + UI.stroke,
+                  borderRadius: 6, padding: "6px 8px", background: "var(--ui-bg-tertiary)"
+                }
+              },
+                h("code", {
+                  "data-testid": "edit-command",
+                  style: { ...mono, fontSize: 11, flex: 1, wordBreak: "break-all" }
+                }, command),
+                h("button", {
+                  type: "button",
+                  "data-testid": "copy-command",
+                  "aria-label": "copy command",
+                  title: "Copy command",
+                  onClick: copy,
+                  style: {
+                    display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
+                    borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
+                  }
+                }, h(Codicon, { name: copied ? "check" : "copy", size: "0.8rem" })))),
+
+            h("div", null,
+              h("div", { style: { ...sectionLabel, margin: "16px 0 6px" } }, "Actions"),
+              h("div", {
+                "data-testid": "actions-hint",
+                style: { ...mutedText, marginBottom: 6 }
+              }, dialogModel.EMPTY.actions),
+              h("div", {
+                "data-testid": "actions-grid",
+                style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }
+              }, core.RESERVED.dialog.map((item) => h(ReservedButton, { key: item.id, item })))))
+          : null)))
 }
 
 /** The page: one payload, one nav state, no writes. */

@@ -57,6 +57,8 @@ const advance = (ms) => { clockNow += ms }
 const slots = new Map()
 const effects = []
 const renderErrors = []
+//: state updates that reached a component the last render no longer contained
+const staleUpdates = []
 let dirty = false
 let tree = null
 let currentPath = "root"
@@ -73,9 +75,12 @@ const sameDeps = (a, b) => {
   return true
 }
 
+const touched = new Set()
+
 function slot() {
   const key = currentPath + "#" + hookIndex
   hookIndex += 1
+  touched.add(key)
   let found = slots.get(key)
   if (!found) {
     found = { ready: false, deps: null, value: undefined, cleanup: null }
@@ -91,6 +96,13 @@ function useState(initial) {
     found.ready = true
   }
   const set = (next) => {
+    if (found.dead) {
+      // React warns about a state update on an unmounted component. The dialog's `alive`
+      // flag is what keeps a late answer from ever reaching here; record it so a check can
+      // see it.
+      staleUpdates.push(true)
+      return
+    }
     const value = typeof next === "function" ? next(found.value) : next
     if (Object.is(value, found.value)) return
     found.value = value
@@ -162,10 +174,34 @@ function walk(element, nodePath) {
   }
 }
 
+/**
+ * React runs an effect's cleanup when its component unmounts (the dialog's Escape
+ * listener is one of those); this renderer keeps slots by hook path, so a slot the last
+ * pass did not touch belongs to a component that is gone.
+ */
+const sweepUnmounted = () => {
+  for (const key of Array.from(slots.keys())) {
+    if (touched.has(key)) continue
+    const found = slots.get(key)
+    if (found && found.cleanup) {
+      try {
+        found.cleanup()
+      } catch (err) {
+        renderErrors.push(err)
+        check(false, "an unmount cleanup threw: " + (err && err.stack ? err.stack : err))
+      }
+    }
+    if (found) found.dead = true
+    slots.delete(key)
+  }
+}
+
 const renderRoot = (element) => {
   currentPath = "root"
   hookIndex = 0
+  touched.clear()
   tree = walk(element, "root")
+  sweepUnmounted()
 }
 
 const tick = () => new Promise((resolve) => realSetTimeout(resolve, 0))
@@ -288,6 +324,19 @@ const windowStub = {
 
 globalThis.window = windowStub
 
+// The dialog's Notes section renders the card's markdown through the SDK's chat
+// renderer; the stub records the text it was handed so a check can compare it.
+const markdownTexts = []
+
+// The dialog's Copy button is the page's only clipboard write, so the harness owns a
+// clipboard: every writeText call is recorded and nothing else may reach one.
+const clipboardWrites = []
+Object.defineProperty(globalThis, "navigator", {
+  value: { clipboard: { writeText: (text) => { clipboardWrites.push(text) } } },
+  configurable: true,
+  writable: true
+})
+
 globalThis.__opsUIKit = {
   Button: passthrough("button"),
   Codicon: (props) => createElement("span", { "data-icon": props.name }),
@@ -304,6 +353,10 @@ globalThis.__opsUIKit = {
     { "data-testid": "error-state", message: props.message || props.description || props.title },
     props.title, props.message, props.description),
   Loader: () => createElement("div", { "data-testid": "loader" }),
+  MessageTextContent: (props) => {
+    markdownTexts.push(props.text)
+    return createElement("div", { "data-testid": "markdown" }, props.text)
+  },
   cn: (...parts) => parts.filter(Boolean).join(" "),
   host: hostStub
 }
@@ -324,6 +377,15 @@ const withoutStopped = {
 const recorded = []
 let serverState = null
 
+/** The API's payload for one card, read from the fixture the real API produced. */
+const detailFixture = (name) => {
+  try {
+    return JSON.parse(readFileSync(join(FIXTURES, "detail-" + name + ".json"), "utf8"))
+  } catch (err) {
+    return null
+  }
+}
+
 function fakeServer(options = {}) {
   const state = {
     calls: [],
@@ -331,7 +393,14 @@ function fakeServer(options = {}) {
     delayMs: options.delayMs || 0,
     failCards: options.failCards || "",
     neverResolve: Boolean(options.neverResolve),
-    release: null
+    release: null,
+    // the per-card detail route (GET /cards/<name>)
+    detailDelayMs: options.detailDelayMs || 0,
+    detailFail: options.detailFail || "",
+    detailNever: Boolean(options.detailNever),
+    deferred: Boolean(options.deferred),
+    detailPayloads: options.detailPayloads || null,
+    pending: []
   }
   const ctx = {
     rest: (path, opts) => {
@@ -339,15 +408,32 @@ function fakeServer(options = {}) {
       const call = { path, method, body: opts && opts.body }
       state.calls.push(call)
       recorded.push(call)
-      if (path !== "/cards") return Promise.reject(new Error("no route " + method + " " + path))
-      if (state.failCards) return Promise.reject(new Error(state.failCards))
-      if (state.neverResolve) {
-        return new Promise((resolve, reject) => { state.release = { resolve, reject } })
+      if (path === "/cards") {
+        if (state.failCards) return Promise.reject(new Error(state.failCards))
+        if (state.neverResolve) {
+          return new Promise((resolve, reject) => { state.release = { resolve, reject } })
+        }
+        if (state.delayMs > 0) {
+          return new Promise((resolve) => realSetTimeout(() => resolve(state.cards), state.delayMs))
+        }
+        return Promise.resolve(state.cards)
       }
-      if (state.delayMs > 0) {
-        return new Promise((resolve) => realSetTimeout(() => resolve(state.cards), state.delayMs))
+      const match = /^\/cards\/(.+)$/.exec(path)
+      if (!match) return Promise.reject(new Error("no route " + method + " " + path))
+      const cardName = decodeURIComponent(match[1])
+      const payload = (state.detailPayloads && state.detailPayloads[cardName])
+        ? state.detailPayloads[cardName]
+        : detailFixture(cardName)
+      if (!payload) return Promise.reject(new Error("404 GET " + path))
+      if (state.detailFail) return Promise.reject(new Error(state.detailFail))
+      if (state.deferred) {
+        return new Promise((resolve, reject) => { state.pending.push({ name: cardName, resolve, reject }) })
       }
-      return Promise.resolve(state.cards)
+      if (state.detailNever) return new Promise(() => {})
+      if (state.detailDelayMs > 0) {
+        return new Promise((resolve) => realSetTimeout(() => resolve(payload), state.detailDelayMs))
+      }
+      return Promise.resolve(payload)
     },
     storage: { get: (key, fallback) => fallback, set: () => {} },
     register: () => () => {},
@@ -368,11 +454,23 @@ const liveCtx = {
 
 const calls = () => serverState.calls
 const cardsCalls = () => calls().filter((call) => call.path === "/cards")
+const detailCalls = () => calls().filter((call) => call.path.startsWith("/cards/"))
 const tiles = () => byId("card-tile")
 const tileNames = () => tiles().map((node) => node.props["data-name"])
 const tileOf = (name) => tiles().find((node) => node.props["data-name"] === name)
 const chipOf = (tab) => byId("status-tab").find((node) => node.props["data-tab"] === tab)
 const writes = () => withProps((props) => props["data-write"] === "1")
+
+/** A key press as the desktop window delivers it: every keydown listener gets it. */
+async function keydown(key, label) {
+  const list = (windowStub.listeners.keydown || []).slice()
+  if (!list.length) {
+    check(false, (label || "keydown " + key) + ": no keydown listener is registered")
+    return
+  }
+  for (const handler of list) handler({ type: "keydown", key })
+  await settle()
+}
 
 /** Every listener and effect cleanup this session registered, taken back. */
 function teardown() {
@@ -406,6 +504,9 @@ async function open(options) {
   slots.clear()
   effects.splice(0, effects.length)
   renderErrors.length = 0
+  markdownTexts.length = 0
+  clipboardWrites.length = 0
+  staleUpdates.length = 0
   dirty = false
   mountedElement = route.render()
   renderRoot(mountedElement)
@@ -427,10 +528,12 @@ check(illegal.length === 0, "R0: import-scan found illegal specifiers: " + JSON.
 let pluginModule
 let plugin
 let core
+let dialogModel
 try {
   pluginModule = await import(pathToFileURL(PLUGIN_PATH).href + "?t=" + Date.now())
   plugin = pluginModule.default
   core = pluginModule.core
+  dialogModel = pluginModule.dialogModel
 } catch (err) {
   console.log("FAIL: the plugin failed to import: " + (err && err.stack ? err.stack : err))
   process.exit(1)
@@ -838,18 +941,401 @@ route = registered.find((contribution) => contribution.area === "routes")
 // ====================================================================== R12 selection
 {
   await open({})
-  const testidsOf = () => JSON.stringify(byId("ops-page").length === 0 ? [] :
-    nodes().filter((node) => node.props && node.props["data-testid"])
-      .map((node) => node.props["data-testid"]).sort())
-  const before = testidsOf()
+  // OPS-15 replaced the placeholder with the real dialog, so this line no longer says
+  // "renders no element": selecting a tile must mount the dialog for that name.
   await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
   check(propsAt("ops-page")["data-selected"] === "gms-recorder",
     "R12: a tile click selects its card (got " + JSON.stringify(propsAt("ops-page")["data-selected"]) + ")")
   await clickNode(tileOf("many-mounts"), "tile many-mounts")
   check(propsAt("ops-page")["data-selected"] === "many-mounts",
     "R12: a second click moves the selection (got " + JSON.stringify(propsAt("ops-page")["data-selected"]) + ")")
-  check(testidsOf() === before, "R12: the placeholder dialog renders no element")
+  check(one("card-dialog") !== undefined, "R12: the card dialog renders for the selected card")
+  check(tiles().length === 7, "R12: the grid is still behind the dialog (got " + tiles().length + ")")
   noRenderErrors("R12")
+}
+
+// ================================================================== D1 open + frame
+{
+  const server = await open({ detailNever: true })
+  const before = calls().length
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (never)")
+  const asked = detailCalls()
+  check(asked.length === 1,
+    "D1: exactly one GET /cards/<name> (got " + JSON.stringify(asked.map((call) => call.method + " " + call.path)) + ")")
+  check(asked.length === 1 && asked[0].method === "GET" && asked[0].path === "/cards/gms-recorder",
+    "D1: the request is the encoded card path (got " + (asked[0] && asked[0].path) + ")")
+  check(calls().length === before + 1, "D1: the tile click made exactly one request (got " +
+    (calls().length - before) + ")")
+  check(one("card-dialog") !== undefined, "D1: the dialog shell is already there while the detail is in flight")
+  check(text(one("dialog-name")) === "gms-recorder", "D1: dialog-name is the name prop while loading (got " +
+    JSON.stringify(text(one("dialog-name"))) + ")")
+  check(one("dialog-close") !== undefined, "D1: dialog-close renders while loading")
+  check(one("dialog-loading") !== undefined, "D1: dialog-loading renders while loading")
+  check(one("dialog-meta") === undefined, "D1: no dialog-meta before the payload")
+  check(one("dialog-error") === undefined, "D1: no dialog-error before the payload")
+  noRenderErrors("D1")
+  void server
+}
+
+// ===================================================================== D2 content
+{
+  check(typeof dialogModel === "object" && dialogModel !== null, "D2: the plugin exports dialogModel")
+  const model = dialogModel || { mountRows: () => [], factRows: () => [], logRows: () => [], EMPTY: {} }
+  const hasText = (value) => nodes().some((node) => node.text === value)
+  const names = CARDS.cards.map((card) => card.name)
+  check(names.length === 7, "D2: the fixture holds 7 cards (got " + names.length + ")")
+
+  for (const name of names) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURES, "detail-" + name + ".json"), "utf8"))
+    await open({})
+    await clickNode(tileOf(name), "tile " + name)
+
+    check(one("card-dialog") !== undefined, "D2: " + name + " opens the dialog")
+    check(text(one("dialog-title")).trim() === name, "D2: " + name + " dialog-title has the name (got " +
+      JSON.stringify(text(one("dialog-title"))) + ")")
+    check(text(one("dialog-state")).trim() === core.stateLabel(fixture.card.state),
+      "D2: " + name + " dialog-state reads " + core.stateLabel(fixture.card.state) + " (got " +
+      JSON.stringify(text(one("dialog-state"))) + ")")
+    const purpose = one("dialog-purpose")
+    check(Boolean(fixture.card.purpose) === Boolean(purpose),
+      "D2: " + name + " dialog-purpose present exactly when the fixture has a purpose")
+    if (purpose) {
+      check(text(purpose).trim() === fixture.card.purpose,
+        "D2: " + name + " dialog-purpose text (got " + JSON.stringify(text(purpose)) + ")")
+    }
+
+    // Notes: the card's markdown goes to the chat renderer, unwrapped
+    if (fixture.card.notes) {
+      check(markdownTexts.includes(fixture.card.notes),
+        "D2: " + name + " hands the fixture notes to MessageTextContent")
+      check(within(one("dialog-notes"), "markdown").length === 1,
+        "D2: " + name + " renders the markdown component inside dialog-notes")
+    } else {
+      check(text(one("dialog-notes")).includes("No notes yet"),
+        "D2: " + name + " notes empty text (got " + JSON.stringify(text(one("dialog-notes"))) + ")")
+      check(text(one("dialog-notes")).includes("hermes ops set " + name + " --notes"),
+        "D2: " + name + " empty notes names the CLI")
+    }
+
+    // Mounts
+    const expectedMounts = model.mountRows(fixture.card)
+    check(byId("mount-row").length === expectedMounts.length, "D2: " + name + " mount-row count is " +
+      expectedMounts.length + " (got " + byId("mount-row").length + ")")
+    if (expectedMounts.length === 0) {
+      check(hasText("No product recorded on this card."), "D2: " + name + " shows the empty mounts text")
+    }
+
+    // Activity
+    check(byId("activity-row").length === fixture.log.length, "D2: " + name + " activity-row count is " +
+      fixture.log.length + " (got " + byId("activity-row").length + ")")
+    for (const row of byId("activity-row")) {
+      const kind = within(row, "activity-kind")
+      const body = within(row, "activity-text")
+      check(kind.length === 1 && text(kind[0]).trim().length > 0, "D2: " + name + " every row has activity-kind")
+      check(body.length === 1 && text(body[0]).trim().length > 0, "D2: " + name + " every row has activity-text")
+    }
+    noRenderErrors("D2 " + name)
+  }
+
+  // the mismatch flag shows both tags
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (mismatch)")
+  const chips = byId("mount-mismatch").map((node) => text(node))
+  check(chips.length === 2, "D2: gms-recorder carries two mount-mismatch chips (got " + chips.length + ")")
+  check(chips.every((chip) => chip.includes("82ddc55") && chip.includes("9f3a1c2")),
+    "D2: the mismatch chips carry both tags (got " + JSON.stringify(chips) + ")")
+  noRenderErrors("D2 mismatch")
+
+  // an empty log reads as the empty sentence
+  const quiet = JSON.parse(readFileSync(join(FIXTURES, "detail-quiet-box.json"), "utf8"))
+  await open({ detailPayloads: { "quiet-box": { ...quiet, log: [], log_total: 0 } } })
+  await clickNode(tileOf("quiet-box"), "tile quiet-box (empty log)")
+  check(byId("activity-row").length === 0, "D2: an empty log draws no activity-row")
+  check(hasText("No activity yet."), "D2: an empty log shows the empty activity text")
+  noRenderErrors("D2 empty log")
+}
+
+// ====================================================================== D3 footer
+{
+  const base = JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8"))
+  const rows = []
+  for (let index = 0; index < 50; index += 1) {
+    rows.push({ ...base.log[index % base.log.length], id: 1000 + index })
+  }
+  const big = { ...base, log: rows, log_total: 120 }
+  await open({ detailPayloads: { "gms-recorder": big } })
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (50 of 120)")
+  check(byId("activity-row").length === 50, "D3: the served log draws 50 rows (got " + byId("activity-row").length + ")")
+  check(one("activity-footer") !== undefined, "D3: more rows than shown draws the footer")
+  check(text(one("activity-footer")).trim() ===
+    "Showing the latest 50 of 120. Read the rest with: hermes ops log gms-recorder --limit 120",
+    "D3: the footer text (got " + JSON.stringify(text(one("activity-footer"))) + ")")
+  noRenderErrors("D3 footer")
+
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (whole log)")
+  check(one("activity-footer") === undefined, "D3: the unmodified fixture has no footer")
+  noRenderErrors("D3 no footer")
+}
+
+// ================================================================= D4 facts rail
+{
+  const fixture = JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8"))
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
+  const expected = dialogModel.factRows(fixture, Date.now())
+  const rows = byId("fact-row")
+  check(rows.length === 21, "D4: twenty-one fact rows (got " + rows.length + ")")
+  // The order is S5 section 3's, pinned literally here: deriving it from factRows would
+  // let a swapped pair of rows agree with itself.
+  const expectedKeys = [
+    "state", "type", "account", "region", "size_slug", "cpu_count", "ram_mb", "storage_gb",
+    "disk_used_gb", "address", "route", "login", "key_pointer", "keep", "rates", "dollars",
+    "observed", "how", "incarnations", "created", "updated"
+  ]
+  check(JSON.stringify(rows.map((node) => node.props["data-key"])) === JSON.stringify(expectedKeys),
+    "D4: the data-keys are the rail's order (got " +
+    JSON.stringify(rows.map((node) => node.props["data-key"])) + ")")
+  rows.forEach((node, index) => {
+    const label = within(node, "fact-label")[0]
+    check(Boolean(label) && text(label).trim() === expected[index].label,
+      "D4: row " + expected[index].key + " label is " + expected[index].label)
+  })
+  const valueOf = (key) => {
+    const row = rows.find((node) => node.props["data-key"] === key)
+    const value = row ? within(row, "fact-value")[0] : null
+    return value ? text(value).trim() : ""
+  }
+  check(valueOf("address") === "10.0.0.4", "D4: Address 10.0.0.4 (got " + valueOf("address") + ")")
+  check(valueOf("rates") === "$1.20/day running \u00b7 $1.20/day stopped (manual)",
+    "D4: Rates (got " + JSON.stringify(valueOf("rates")) + ")")
+  check(valueOf("dollars") === "$1.20/day", "D4: $/day now (got " + JSON.stringify(valueOf("dollars")) + ")")
+  check(valueOf("incarnations") === "1 \u00b7 d-1 \u00b7 started 2026-11-27T09:00:00Z",
+    "D4: Incarnations (got " + JSON.stringify(valueOf("incarnations")) + ")")
+  check((one("dialog-meta").props.style || {}).width === "18rem", "D4: the rail is 18rem wide (got " +
+    JSON.stringify((one("dialog-meta").props.style || {}).width) + ")")
+  const frame = one("card-dialog").props.style || {}
+  check(frame.width === "min(1180px, 92vw)", "D4: the frame width (got " + JSON.stringify(frame.width) + ")")
+  check(frame.height === "min(780px, 88vh)", "D4: the frame height (got " + JSON.stringify(frame.height) + ")")
+  noRenderErrors("D4")
+
+  await open({})
+  await clickNode(tileOf("naked-run"), "tile naked-run")
+  const nakedRow = byId("fact-row").find((node) => node.props["data-key"] === "dollars")
+  check(Boolean(nakedRow) && text(within(nakedRow, "fact-value")[0]).trim() === "?",
+    "D4: naked-run $/day now is ?")
+  noRenderErrors("D4 naked")
+}
+
+// =================================================================== D5 edit+copy
+{
+  const fixture = JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8"))
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
+  check(text(one("edit-command")) === fixture.command, "D5: edit-command is the fixture command (got " +
+    JSON.stringify(text(one("edit-command"))) + ")")
+  check(clipboardWrites.length === 0, "D5: nothing was written to the clipboard yet")
+  const iconOf = () => {
+    const kids = flatten(one("copy-command"))
+    const icon = kids.find((node) => node.props && node.props["data-icon"])
+    return icon ? icon.props["data-icon"] : ""
+  }
+  check(iconOf() === "copy", "D5: the copy button starts as the copy icon (got " + iconOf() + ")")
+  const before = calls().length
+  await click("copy-command", "copy command")
+  check(clipboardWrites.length === 1 && clipboardWrites[0] === fixture.command,
+    "D5: the click wrote the command exactly once (got " + JSON.stringify(clipboardWrites) + ")")
+  check(calls().length === before, "D5: the copy made no request (got " + (calls().length - before) + ")")
+  check(iconOf() === "check", "D5: after the copy the icon is check (got " + iconOf() + ")")
+  noRenderErrors("D5")
+
+  await open({ detailNever: true })
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (never)")
+  check(one("copy-command") === undefined, "D5: no copy button while the detail is in flight")
+  check(one("edit-command") === undefined, "D5: no edit command while the detail is in flight")
+  noRenderErrors("D5 loading")
+}
+
+// ==================================================================== D6 actions
+{
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
+  const grid = one("actions-grid")
+  check(Boolean(grid), "D6: the actions grid renders")
+  const inside = grid ? within(grid, "reserved-control") : []
+  check(inside.length === 6, "D6: six reserved controls inside actions-grid (got " + inside.length + ")")
+  check(JSON.stringify(inside.map((node) => node.props["data-id"])) ===
+    JSON.stringify(["sync", "check", "ssh", "tunnel", "start", "stop"]),
+    "D6: the order is sync, check, ssh, tunnel, start, stop (got " +
+    JSON.stringify(inside.map((node) => node.props["data-id"])) + ")")
+  check(JSON.stringify(inside.map((node) => node.props["data-requirement"])) ===
+    JSON.stringify(["R6", "R11", "R14", "R14", "R15", "R15"]), "D6: the requirements")
+  for (const node of inside) {
+    const props = node.props
+    const id = props["data-id"]
+    check(props.disabled === true, "D6: " + id + " is disabled")
+    check(props["aria-disabled"] === "true", "D6: " + id + " carries aria-disabled")
+    check(props.type === "button", "D6: " + id + " is type=button")
+    check(props.title === "Available in v0.2.0", "D6: " + id + " carries the tooltip")
+    check(text(node).includes("v0.2.0"), "D6: " + id + " carries the badge")
+    const handlers = Object.keys(props).filter((key) => key.startsWith("on") && typeof props[key] === "function")
+    check(handlers.length === 0, "D6: " + id + " has no handler (found " + JSON.stringify(handlers) + ")")
+  }
+  check(text(one("actions-hint")).trim() === "Planned for v0.2.0. These do nothing yet.",
+    "D6: the actions hint (got " + JSON.stringify(text(one("actions-hint"))) + ")")
+  const inDialog = new Set(flatten(one("card-dialog")))
+  const outside = byId("reserved-control").filter((node) => !inDialog.has(node))
+  check(outside.length === 1 && outside[0].props["data-id"] === "sync-all",
+    "D6: the header's Sync all is the only reserved control outside the dialog (got " +
+    JSON.stringify(outside.map((node) => node.props["data-id"])) + ")")
+  noRenderErrors("D6")
+}
+
+// ===================================================================== D7 closing
+{
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
+  check(windowStub.count("keydown") === 1, "D7: one keydown listener while the dialog is open (got " +
+    windowStub.count("keydown") + ")")
+
+  await keydown("Escape", "Escape")
+  check(propsAt("ops-page")["data-selected"] === "", "D7: Escape clears the selection (got " +
+    JSON.stringify(propsAt("ops-page")["data-selected"]) + ")")
+  check(one("card-dialog") === undefined, "D7: Escape closes the dialog")
+  check(windowStub.removed.some((entry) => entry.type === "keydown"),
+    "D7: closing removed the keydown listener (removed " + JSON.stringify(windowStub.removed.map((e) => e.type)) + ")")
+  check(windowStub.count("keydown") === 0, "D7: no keydown listener survives the close (got " +
+    windowStub.count("keydown") + ")")
+
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (close button)")
+  check(one("card-dialog") !== undefined, "D7: the dialog reopens")
+  await click("dialog-close", "close button")
+  check(one("card-dialog") === undefined, "D7: the close button closes the dialog")
+  check(propsAt("ops-page")["data-selected"] === "", "D7: the close button clears the selection")
+
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (backdrop)")
+  const backdrop = one("dialog-backdrop")
+  check(Boolean(backdrop), "D7: the backdrop renders")
+  backdrop.props.onClick({ target: backdrop, currentTarget: backdrop, stopPropagation() {} })
+  await settle()
+  check(one("card-dialog") === undefined, "D7: a backdrop click on the backdrop itself closes")
+
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (inner click)")
+  const inner = one("dialog-backdrop")
+  inner.props.onClick({ target: { tagName: "SPAN" }, currentTarget: inner, stopPropagation() {} })
+  await settle()
+  check(one("card-dialog") !== undefined, "D7: a click inside the dialog does not close it")
+
+  await keydown("Enter", "Enter")
+  check(one("card-dialog") !== undefined, "D7: Enter does not close the dialog")
+  await keydown("esc", "esc")
+  check(one("card-dialog") !== undefined, "D7: 'esc' is not the close key")
+
+  await keydown("Escape", "Escape again")
+  check(one("card-dialog") === undefined, "D7: Escape closes it again")
+  noRenderErrors("D7")
+}
+
+// ====================================================== D8 failure and late answers
+{
+  await open({ detailFail: "boom" })
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (failing detail)")
+  check(one("card-dialog") !== undefined, "D8: the dialog stays after a failed detail")
+  check(one("dialog-error") !== undefined, "D8: dialog-error renders")
+  check(text(one("dialog-error")).includes("boom"), "D8: dialog-error carries the message (got " +
+    JSON.stringify(text(one("dialog-error"))).slice(0, 160) + ")")
+  check(text(one("dialog-error")).includes("quit and reopen Hermes"),
+    "D8: dialog-error carries the restart hint")
+  check(one("dialog-meta") === undefined, "D8: no rail after a failure")
+  noRenderErrors("D8 fail")
+  await click("dialog-close", "close after a failure")
+  check(one("card-dialog") === undefined, "D8: close still works after a failure")
+
+  // a late answer for the previous card is ignored
+  const server = await open({ deferred: true })
+  await clickNode(tileOf("gms-recorder"), "tile A")
+  check(server.state.pending.length === 1, "D8: A's detail is in flight (got " + server.state.pending.length + ")")
+  await click("dialog-close", "close A")
+  await clickNode(tileOf("many-mounts"), "tile B")
+  check(server.state.pending.length === 2, "D8: B's detail is in flight (got " + server.state.pending.length + ")")
+  server.state.pending[1].resolve(JSON.parse(readFileSync(join(FIXTURES, "detail-many-mounts.json"), "utf8")))
+  await settle()
+  check(text(one("dialog-title")).trim() === "many-mounts", "D8: B's data is shown (got " +
+    JSON.stringify(text(one("dialog-title"))) + ")")
+  server.state.pending[0].resolve(JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8")))
+  await settle()
+  check(staleUpdates.length === 0,
+    "D8: A's late answer never reached the closed dialog (stale state updates: " +
+    staleUpdates.length + ")")
+  check(text(one("dialog-title")).trim() === "many-mounts",
+    "D8: A's late answer did not replace B's data (got " + JSON.stringify(text(one("dialog-title"))) + ")")
+  noRenderErrors("D8 late")
+}
+
+// ============================================ D10 parent additions (OPS-15 review)
+{
+  await open({ detailFail: "boom" })
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (failing detail, D10)")
+  check(byId("dialog-loading").length === 0, "D10: no loader once the detail request has failed")
+
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder (D10)")
+  const detailFx = JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8"))
+  const grid = one("actions-grid")
+  check(grid && grid.props.style.gridTemplateColumns === "1fr 1fr",
+    "D10: the actions are a two-column grid (got " + (grid && grid.props.style.gridTemplateColumns) + ")")
+  const keys = byId("fact-row").map((node) => node.props["data-key"])
+  const values = byId("fact-value")
+  const titleOf = (key) => values[keys.indexOf(key)].props.title
+  check(titleOf("observed") === detailFx.card.last_observed_at,
+    "D10: Last observed carries its ISO stamp as a tooltip (got " + titleOf("observed") + ")")
+  check(titleOf("created") === detailFx.card.created_at,
+    "D10: Created carries its ISO stamp as a tooltip (got " + titleOf("created") + ")")
+  check(titleOf("state") === undefined, "D10: the State row has no tooltip")
+  check(one("dialog-state").props.style.color === core.STATE_COLOR.running,
+    "D10: the title chip uses the running colour (got " + one("dialog-state").props.style.color + ")")
+  check(text(one("dialog-type")).trim() === "droplet",
+    "D10: the header band names the type (got " + JSON.stringify(text(one("dialog-type"))) + ")")
+  const line = (row) => row.field + ": " + (row.old == null ? "-" : row.old) + " -> " + (row.new == null ? "-" : row.new)
+  const texts = byId("activity-text").map((node) => text(node).trim())
+  check(texts.length === detailFx.log.length && texts[0] === line(detailFx.log[0]) &&
+    texts[texts.length - 1] === line(detailFx.log[detailFx.log.length - 1]),
+    "D10: the activity keeps the API's newest-first order (got " + JSON.stringify(texts.slice(0, 2)) + ")")
+  noRenderErrors("D10")
+}
+
+// ============================================================== D9 read-only walk
+{
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
+  const before = calls().length
+  const reserved = within(one("actions-grid"), "reserved-control")
+  check(reserved.length === 6, "D9: the dialog's six reserved controls are there to click")
+  for (const node of reserved) {
+    const handler = node.props.onClick
+    if (typeof handler === "function") {
+      try {
+        handler({ preventDefault() {}, stopPropagation() {} })
+      } catch (err) {
+        check(false, "D9: clicking " + node.props["data-id"] + " threw: " + (err && err.message))
+      }
+    }
+  }
+  await settle()
+  check(calls().length === before, "D9: the six dialog reserved controls asked for nothing (got " +
+    (calls().length - before) + ")")
+  check(clipboardWrites.length === 0, "D9: the reserved controls wrote nothing to the clipboard")
+  // the Copy button is the one other thing a user can press in the dialog: one clipboard
+  // write, still no request
+  await click("copy-command", "copy command")
+  check(calls().length === before, "D9: Copy asks for nothing (got " + (calls().length - before) + ")")
+  check(clipboardWrites.length === 1, "D9: Copy wrote the command exactly once (got " +
+    clipboardWrites.length + ")")
+  const wrong = recorded.filter((call) => call.method !== "GET" || !call.path.startsWith("/cards"))
+  check(recorded.length > 0 && wrong.length === 0,
+    "D9: every recorded request of the walk is a GET under /cards (offenders: " +
+    JSON.stringify(wrong.slice(0, 5)) + ")")
+  noRenderErrors("D9")
 }
 
 // ==================================================== R13 read-only walk, R14 no errors

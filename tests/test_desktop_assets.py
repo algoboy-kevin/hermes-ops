@@ -36,7 +36,11 @@ FORBIDDEN_APIS = (
     ("XMLHttpRequest", r"XMLHttpRequest"),
     ("http://", r"http://"),
     ("https://", r"https://"),
-    ("navigator.clipboard", r"navigator\s*\.\s*clipboard"),
+    #: The card dialog's Copy button is the one clipboard write this asset may make
+    #: (S5 section 3); every other clipboard use stays forbidden. The scoped rule — the
+    #: exact call, exactly once, inside `function CardDialog` — lives in
+    #: test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy.
+    ("navigator.clipboard", r"navigator\s*\.\s*clipboard(?!\s*\.\s*writeText)"),
 )
 
 #: The pure block may not touch React, the SDK, the DOM or the clock.
@@ -187,16 +191,36 @@ def test_core_section_is_byte_identical_to_part_a() -> None:
     )
 
 
-def test_plugin_js_uses_no_timers_or_clipboard() -> None:
-    """S5 section 5: refetch on focus and on Refresh, never on a timer."""
+def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:
+    """S5 section 5: refetch on focus and on Refresh, never on a timer.
+
+    The card dialog's Copy button is the one clipboard write the page may make (S5
+    section 3): `navigator.clipboard` may appear ONLY as the single call
+    `navigator.clipboard.writeText(`, exactly once, inside `function CardDialog`.
+    """
     text = without_comments(source())
     found = [
         token
-        for token in ("setInterval", "setTimeout", "requestAnimationFrame",
-                      "navigator.clipboard", "localStorage")
+        for token in ("setInterval", "setTimeout", "requestAnimationFrame", "localStorage")
         if token in text
     ]
     assert found == [], f"desktop/plugin.js reaches for {found} outside a comment"
+
+    assert text.count("navigator.clipboard") == 1, (
+        "navigator.clipboard may appear exactly once — the dialog's Copy call — found "
+        f"{text.count('navigator.clipboard')}"
+    )
+    assert text.count("navigator.clipboard.writeText(") == 1, (
+        "the one clipboard use must be the call `navigator.clipboard.writeText(`"
+    )
+
+    start = text.find("function CardDialog")
+    assert start != -1, "desktop/plugin.js must define `function CardDialog`"
+    after = text.find("\nfunction ", start + len("function CardDialog"))
+    segment = text[start:] if after == -1 else text[start:after]
+    assert "navigator.clipboard.writeText(" in segment, (
+        "the one clipboard write must live inside `function CardDialog`"
+    )
 
 
 def test_reserved_buttons_have_no_handlers() -> None:
@@ -209,3 +233,60 @@ def test_reserved_buttons_have_no_handlers() -> None:
     for token in ("onClick", "onMouse", "onKey", "onFocus"):
         assert token not in segment, f"ReservedButton must carry no {token} handler"
     assert "disabled: true" in segment, "ReservedButton must render a disabled button"
+
+
+#: OPS-15's pure half: the dialog model, cut out and pinned by tests/ui/dialog.test.mjs.
+DIALOG_BEGIN = "// ===== dialog model (pure, exported for tests) ====="
+DIALOG_END = "// ===== end dialog model ====="
+
+#: The dialog model is as pure as the core: no React, no SDK, no host, no DOM, no clock.
+FORBIDDEN_IN_DIALOG = (
+    "createElement",
+    "useState",
+    "useEffect",
+    "core.",
+    "host.",
+    "ctx.",
+    "Date.now",
+    "new Date",
+    "Math.random",
+    "document.",
+    "window.",
+    "navigator",
+)
+
+
+def dialog_section(text: str) -> str:
+    start = text.find(DIALOG_BEGIN)
+    assert start != -1, f'the dialog model marker "{DIALOG_BEGIN}" is missing'
+    end = text.find(DIALOG_END, start)
+    assert end != -1, f'the dialog model section is not closed by "{DIALOG_END}"'
+    return text[start:end]
+
+
+def test_dialog_model_section_is_pure() -> None:
+    """The dialog model is self-contained: no React, no SDK, no DOM, no clock."""
+    block = dialog_section(source())
+    found = [token for token in FORBIDDEN_IN_DIALOG if token in block]
+    assert found == [], f"the pure dialog model must not use {found}"
+    assert "export const dialogModel" in block, (
+        "the dialog model object is the last statement of the block"
+    )
+
+
+def test_core_still_pinned_and_dialog_section_present() -> None:
+    """The frozen core and the new dialog model live side by side, one of each."""
+    import hashlib
+
+    text = source()
+    digest = hashlib.sha256(core_bytes(text)).hexdigest()
+    assert digest == CORE_SHA256, (
+        f"the core section changed: sha256 {digest} != {CORE_SHA256} (part A is frozen)"
+    )
+    assert text.count(CORE_BEGIN) == 1 and text.count(CORE_END) == 1, (
+        "each core marker must appear exactly once"
+    )
+    assert text.count(DIALOG_BEGIN) == 1 and text.count(DIALOG_END) == 1, (
+        "each dialog marker must appear exactly once"
+    )
+    assert "export const dialogModel" in text, "the dialog model export is missing"

@@ -50,6 +50,7 @@ const SDK_SOURCE = [
   'export const EmptyState = tag("EmptyState")',
   'export const ErrorState = tag("ErrorState")',
   'export const Loader = tag("Loader")',
+  'export const MessageTextContent = tag("MessageTextContent")',
   'export const ROUTES_AREA = "routes"',
   'export const SIDEBAR_NAV_AREA = "sidebar.nav"',
   'export const PALETTE_AREA = "palette"',
