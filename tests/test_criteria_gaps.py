@@ -142,3 +142,48 @@ def test_json_refusal_error_names_the_owning_verb(tmp_path):
     refused = json.loads(out)
     assert refused["ok"] is False and refused["exit"] == 1
     assert "observe" in refused["error"]
+
+
+def test_observe_refuses_purpose_key_pointer_and_rates_naming_set(tmp_path):
+    """A4: observe on a declared field exits 1 naming set; nothing changes."""
+    db = _fresh(tmp_path)
+    card_before, log_before = _snapshot(db)
+    for pair in ("purpose=x", "key_pointer=/tmp/k.pem", "running_rate=1.2", "stopped_rate=0.1"):
+        rc, out, err = _run(db, ["observe", "gap-box", pair, "--how", "aws describe"])
+        assert rc == 1 and out == "", pair
+        assert err.startswith("refused: ") and "hermes ops set gap-box" in err, (pair, err)
+    assert _snapshot(db) == (card_before, log_before)
+
+
+def test_destroyed_card_needs_a_new_incarnation_to_run_again(tmp_path):
+    """A5: state=running on a destroyed card is refused; a new provider id reopens it."""
+    db = _fresh(tmp_path)
+    how = ["--how", "aws describe"]
+    assert _run(db, ["observe", "gap-box", "state=running", "--incarnation", "i-1"] + how)[0] == 0
+    assert _run(db, ["observe", "gap-box", "state=destroyed"] + how)[0] == 0
+    card_before, log_before = _snapshot(db)
+    rc, out, err = _run(db, ["observe", "gap-box", "state=running"] + how)
+    assert rc == 1 and out == "" and err.startswith("refused: "), err
+    assert _snapshot(db) == (card_before, log_before)
+
+    rc, out, err = _run(db, ["observe", "gap-box", "state=running", "--incarnation", "i-2"] + how)
+    assert (rc, err) == (0, ""), err
+    rc, out, err = _run(db, ["show", "gap-box", "--json"])
+    rows = json.loads(out)["incarnations"]
+    assert [row["provider_id"] for row in rows] == ["i-1", "i-2"]
+    assert rows[0]["ended_at"] is not None and rows[1]["ended_at"] is None
+
+
+def test_list_shows_a_question_mark_for_a_card_without_a_rate(tmp_path):
+    """A20: no rate -> `?`, left out of the fleet dollars, counted as unpriced."""
+    db = _fresh(tmp_path)
+    how = ["--how", "aws describe"]
+    assert _run(db, ["observe", "gap-box", "state=running", "--incarnation", "i-1"] + how)[0] == 0
+    rc, out, err = _run(db, ["list"])
+    assert (rc, err) == (0, "")
+    line = [row for row in out.splitlines() if row.startswith("gap-box")][0]
+    assert "$?" not in line and "  ?  " in line, line
+    assert out.splitlines()[-1] == "fleet: $0.00/day (estimate), 1 cards, 1 unpriced"
+    rc, out, err = _run(db, ["list", "--json"])
+    data = json.loads(out)
+    assert data["unpriced"] == 1 and data["fleet_dollars_per_day"] == 0.0
