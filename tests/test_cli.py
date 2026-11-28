@@ -115,6 +115,7 @@ def _line_for(out, name):
 def test_bare_and_help_list_every_verb(capsys):
     rc, out, err = _run([], "/nonexistent/none/ops.db")
     assert rc == 0 and err == ""
+    assert "sync" in cli.VERB_NAMES and "sync" not in cli.STUB_VERBS  # OPS-5: real verb
     for verb in cli.VERB_NAMES + cli.STUB_VERBS:
         assert verb in out, verb
 
@@ -498,6 +499,7 @@ def test_stub_verbs_are_loud_and_inert(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", bomb)
     monkeypatch.setattr(socket, "socket", bomb)
 
+    assert "sync" not in cli.STUB_VERBS               # OPS-5: no longer a stub
     for verb in cli.STUB_VERBS:
         rc, out, err = _run([verb, "extra-argument"], path)
         assert rc == 2, verb
@@ -660,9 +662,10 @@ def test_show_prints_only_the_latest_ten_log_rows(tmp_path):
 
 def test_new_stub_verbs_are_registered(tmp_path, monkeypatch):
     path = tmp_path / "ops.db"
-    for verb in ("adopt", "deploy", "fetch"):
+    for verb in ("deploy", "fetch"):
         assert verb in cli.STUB_VERBS, verb
     assert cli.STUB_VERBS[-3:] == ("create", "deploy", "fetch")
+    assert cli.CLOUD_VERBS == ("sync",) and "sync" not in cli.STUB_VERBS  # OPS-5
 
     def bomb(*args, **kwargs):
         raise AssertionError("a stub verb must not open the store, a process or a socket")
@@ -672,7 +675,7 @@ def test_new_stub_verbs_are_registered(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", bomb)
     monkeypatch.setattr(socket, "socket", bomb)
 
-    for verb in ("adopt", "deploy", "fetch"):
+    for verb in ("deploy", "fetch"):
         rc, out, err = _run([verb, "extra-argument"], path)
         assert rc == 2, verb
         assert out == "", verb

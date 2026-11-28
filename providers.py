@@ -158,6 +158,11 @@ def register(provider_kind, impl) -> None:
     _REGISTRY[provider_kind] = impl
 
 
+def is_registered(provider_kind) -> bool:
+    """True when a real or stub implementation is registered for this kind."""
+    return provider_kind in _REGISTRY
+
+
 def get(provider_kind) -> Provider:
     try:
         return _REGISTRY[provider_kind]

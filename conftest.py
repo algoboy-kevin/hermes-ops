@@ -15,6 +15,25 @@ if str(ROOT) not in sys.path:
 
 import pytest  # noqa: E402
 
+import providers  # noqa: E402
+import spawn  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_process_and_no_registered_provider(monkeypatch):
+    """No test may start a process, and no test may leak a registered provider.
+
+    Real providers look `spawn.run_command` up at call time, so replacing it here
+    makes an accidental cloud call fail loudly before any argv is built. A test
+    that deliberately exercises the runner saves the original at import time.
+    """
+    def bomb(*args, **kwargs):
+        raise AssertionError("a test must not start a process")
+
+    monkeypatch.setattr(spawn, "run_command", bomb)
+    yield
+    providers.reset()
+
 
 @pytest.fixture(autouse=True)
 def _never_touch_the_real_hermes_home(tmp_path_factory, monkeypatch):

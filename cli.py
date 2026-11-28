@@ -1,10 +1,12 @@
 """CLI for the `ops` plugin: the verb tree of S4, a thin layer over the modules.
 
-Every fact, field rule and number comes from `store`, `model`, `cost` and `views`;
-this module only parses argv, opens the store (a throwaway copy under `--dry-run`),
-formats the text lines or the ONE JSON object and maps a refusal to exit 1. It never
-talks to a cloud provider, opens a socket or spawns a process: the nine verbs of S4
-section 4 are loud stubs that say so and exit 2.
+Every fact, field rule and number comes from `store`, `model`, `cost`, `views` and
+`syncer`; this module only parses argv, opens the store (a throwaway copy under
+`--dry-run`), formats the text lines or the ONE JSON object and maps a refusal to
+exit 1. `sync` is the one verb that reads clouds, and it does so only through the
+registered providers behind `syncer`: cli.py itself never spawns a process, opens
+a socket or talks to a provider CLI. The remaining nine verbs of S4 are loud
+stubs that say so and exit 2.
 """
 
 from __future__ import annotations
@@ -20,11 +22,13 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import cost, model, store, views
+    from . import cost, model, plan, store, syncer, views
 except ImportError:
     import cost  # type: ignore[no-redef]
     import model  # type: ignore[no-redef]
+    import plan  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
+    import syncer  # type: ignore[no-redef]
     import views  # type: ignore[no-redef]
 
 
@@ -35,12 +39,13 @@ EXIT_USAGE = 2
 NOT_IMPLEMENTED_EXIT = EXIT_USAGE
 
 STUB_VERBS = (
-    "sync", "adopt", "check", "ssh", "run", "tunnel", "start", "stop", "destroy", "create",
+    "check", "ssh", "run", "tunnel", "start", "stop", "destroy", "create",
     "deploy", "fetch",
 )
-WRITE_VERBS = ("add", "set", "observe")
+CLOUD_VERBS = ("sync",)
+WRITE_VERBS = ("add", "set", "observe", "adopt")
 READ_VERBS = ("show", "list", "log", "lint")
-VERB_NAMES = WRITE_VERBS + READ_VERBS
+VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS
 
 STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.2.0 (planned: v0.3.0 or later)"
 
@@ -57,14 +62,22 @@ USAGE_LINES = (
     "  list [--state S] [--all] [--stale-hours N]",
     "  log [NAME] [--limit N]",
     "  lint",
-    "  sync adopt check ssh run tunnel start stop destroy create deploy fetch   (not implemented yet)",
+    "  sync [--account A] [--region R] [--provider aws|digitalocean] [--max-age 5m]",
+    "      [--apply ID] [--json]",
+    "  adopt PROVIDER_ID NAME [--note T] [--dry-run] [--actor A] [--json]",
+    "  check ssh run tunnel start stop destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
-    "read verbs take --json.",
+    "read verbs and sync take --json.",
 )
 USAGE = "\n".join(USAGE_LINES) + "\n"
 
 DASH = "-"
+
+#: OPS-6: the provider names in `untracked` map to the two card types of S2.
+PROVIDER_TYPES = {"aws": "ec2", "digitalocean": "droplet"}
+#: OPS-6: the declared fields a fresh adopted card still needs from the owner.
+ADOPT_MISSING_FIELDS = ("purpose", "key_pointer", "running_rate", "stopped_rate")
 
 #: add's flags, in the order the fields are logged (dest == model field name).
 ADD_FIELDS = (
@@ -133,6 +146,12 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
                            help="Provider id; a different one opens a new incarnation")
     _write_options(p_observe, note=False)
 
+    p_adopt = subs.add_parser("adopt", help="Create a card from an untracked instance")
+    p_adopt.add_argument("provider_id", metavar="PROVIDER_ID",
+                         help="Provider id from the last sync's untracked list")
+    p_adopt.add_argument("name", help="Card name: lowercase, hyphenated, 3-40 chars")
+    _write_options(p_adopt, note=True)
+
     p_show = subs.add_parser("show", help="Every field, mount, incarnation and recent log")
     p_show.add_argument("name", help="Card name")
     p_show.add_argument("--json", dest="json_out", action="store_true", default=False,
@@ -155,6 +174,19 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
 
     p_lint = subs.add_parser("lint", help="Findings: key pointer, mismatch, no rates")
     p_lint.add_argument("--json", dest="json_out", action="store_true", default=False,
+                        help="Print one JSON object")
+
+    p_sync = subs.add_parser("sync", help="Scan the clouds and print a proposal")
+    p_sync.add_argument("--account", default=None,
+                        help="AWS profile or doctl context to scan (default: all)")
+    p_sync.add_argument("--region", default=None, help="Scan only this region")
+    p_sync.add_argument("--provider", choices=("aws", "digitalocean"), default=None,
+                        help="Scan only this provider")
+    p_sync.add_argument("--max-age", dest="max_age", default=None, metavar="5m",
+                        help="Skip a fresh scan (30s, 5m, 2h)")
+    p_sync.add_argument("--apply", dest="apply_id", default=None, metavar="ID",
+                        help="Write the changes of an existing proposal")
+    p_sync.add_argument("--json", dest="json_out", action="store_true", default=False,
                         help="Print one JSON object")
 
     for verb in STUB_VERBS:
@@ -232,14 +264,19 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
-    if action in WRITE_VERBS:
-        con, cleanup = _open_write_store(db, dry_run=bool(getattr(args, "dry_run", False)))
+    if action in WRITE_VERBS or action in CLOUD_VERBS:
+        con, cleanup = _open_write_store(db, dry_run=False if action in CLOUD_VERBS
+                                         else bool(getattr(args, "dry_run", False)))
         try:
             handler = {
                 "add": _verb_add,
                 "set": _verb_set,
                 "observe": _verb_observe,
+                "adopt": _verb_adopt,
+                "sync": _verb_sync,
             }[action]
+            if action in CLOUD_VERBS:
+                return handler(con, args, context, now=now, json_mode=json_mode)
             return handler(con, args, context, actor=actor, now=now, json_mode=json_mode)
         finally:
             cleanup()
@@ -358,6 +395,122 @@ def _verb_observe(con, args, context, *, actor, now, json_mode):
                          json_mode=json_mode)
 
 
+def _card_holding(con, provider_id):
+    """The card that already owns this provider id, if any (open or ended row)."""
+    row = con.execute(
+        "SELECT card FROM incarnation WHERE provider_id = ? ORDER BY card, n LIMIT 1",
+        (provider_id,),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def _verb_adopt(con, args, context, *, actor, now, json_mode):
+    """Create one drafted card from the last sync's untracked row.
+
+    The untracked table is the source of truth and is never written: a second sync
+    of the scope removes the row once the incarnation makes the instance known.
+    `add_card` and `observe_card` each take the write lock themselves; call them in
+    order and do not add a third lock around them.
+    """
+    provider_id = args.provider_id
+    context["name"] = args.name
+    row = next((entry for entry in store.list_untracked(con)
+                if entry["provider_id"] == provider_id), None)
+    if row is None:
+        raise model.Refused(
+            "not_untracked",
+            "provider id %r is not in the last sync's untracked list;"
+            " try: hermes ops sync" % (provider_id,),
+            field="provider_id",
+        )
+    card_type = PROVIDER_TYPES.get(row["provider"])
+    if card_type is None:
+        raise model.Refused(
+            "unknown_provider",
+            "provider %r on untracked id %r is neither aws nor digitalocean;"
+            " try: hermes ops sync" % (row["provider"], provider_id),
+            field="provider",
+        )
+
+    # The untracked row survives until the next sync of its scope, so the same
+    # instance can be adopted again under a different name. One instance, one card:
+    # when the holder IS the requested name, add_card still refuses `duplicate`.
+    holder = _card_holding(con, provider_id)
+    if holder is not None and holder != args.name:
+        raise model.Refused(
+            "already_adopted",
+            "provider id %r is already card %r; try: hermes ops show %s"
+            % (provider_id, holder, holder),
+            field="provider_id",
+        )
+
+    fields = {
+        "type": card_type,
+        "account": row["account"],
+        "region": row["region"],
+    }
+    # Coerce before the first write so a malformed row cannot leave a half card.
+    observed = {
+        "state": model.coerce("state", row["state"]),
+        "size_slug": model.coerce("size_slug", row.get("size")),
+    }
+    # A stopped instance would need drafted -> stopped, which the state machine
+    # forbids. Refuse before add_card so a refusal never leaves a half card.
+    model.check_transition("drafted", observed["state"])
+    context["values"] = dict(fields)
+    how = "adopt %s" % provider_id
+
+    try:
+        store.add_card(con, args.name, fields, actor=actor, note=args.note, now=now)
+    except model.Refused as exc:
+        if exc.rule == "duplicate":
+            # add_card raises this under the write lock; keep its rule and name,
+            # and add the command that shows the card already using the name.
+            raise model.Refused(
+                "duplicate", "%s; try: hermes ops show %s" % (exc, args.name),
+                field="name",
+            )
+        raise
+    store.observe_card(con, args.name, observed, how=how, incarnation=provider_id,
+                       actor=actor, now=now)
+
+    card = store.get_card(con, args.name)
+    if card is None:  # add_card just created it; this is a defensive guard
+        raise model.Refused("unknown_card", "adopt did not create %r" % (args.name,),
+                            field="name")
+    seen = {
+        "state": card["state"],
+        "size_slug": card["size_slug"],
+        "incarnation": provider_id,
+    }
+    missing = [field for field in ADOPT_MISSING_FIELDS if card.get(field) is None]
+    dry_run = bool(getattr(args, "dry_run", False))
+
+    if json_mode:
+        payload = {
+            "ok": True,
+            "exit": EXIT_OK,
+            "dry_run": dry_run,
+            "card": args.name,
+            "created": True,
+            "observed": seen,
+            "missing": missing,
+        }
+        return EXIT_OK, json.dumps(payload) + "\n", ""
+
+    prefix = "(dry run) " if dry_run else ""
+    lines = [
+        prefix + "adopt %s: created (drafted)" % args.name,
+        prefix + "observed  state=%s  size=%s  incarnation=%s" % (
+            _value_text(seen["state"]), _value_text(seen["size_slug"]),
+            _value_text(seen["incarnation"]),
+        ),
+    ]
+    lines += [prefix + "missing  " + field for field in (missing or ["none"])]
+    lines.append(prefix + "next: hermes ops set %s FIELD=VALUE ..." % args.name)
+    return EXIT_OK, "\n".join(lines) + "\n", ""
+
+
 def _parse_pairs(pairs):
     """FIELD=VALUE pairs, split at the FIRST '=': values may contain '='."""
     values = {}
@@ -424,6 +577,190 @@ def _write_result(verb, name, rows, *, args, now, json_mode):
     return EXIT_OK, "\n".join(lines) + "\n", ""
 
 
+# --- sync: one proposal, one apply, no process in this module --------------------
+
+def _verb_sync(con, args, context, *, now, json_mode):
+    proposal_id = getattr(args, "apply_id", None)
+    max_age_text = getattr(args, "max_age", None)
+    if proposal_id and max_age_text:
+        raise model.Refused(
+            "usage", "--apply and --max-age cannot be combined; pick one", field="max_age",
+        )
+    if proposal_id:
+        return _apply_proposal(con, proposal_id, now=now, json_mode=json_mode)
+
+    max_age = syncer.parse_max_age(max_age_text) if max_age_text else None
+    if max_age is not None:
+        age = _fresh_age(con, args, max_age, now)
+        if age is not None:
+            if json_mode:
+                return EXIT_OK, json.dumps({
+                    "ok": True, "exit": EXIT_OK, "fresh": True, "age_s": age,
+                }) + "\n", ""
+            return EXIT_OK, "fresh (%s ago), nothing to do\n" % syncer.age_label(age), ""
+
+    targets = syncer.select_targets(con, account=args.account, provider=args.provider)
+    reading = syncer.read_clouds(con, targets, region=args.region)
+    changes, _matched = syncer.build_changes(con, reading)
+    changes = syncer.sort_changes(changes)
+    new_id = syncer.changes_id(changes)
+    body = syncer.body_of(reading, changes, targets, args.region)
+    stored = store.put_proposal(con, "sync", body, proposal_id=new_id, now=now)
+    for scope in reading.scopes:
+        if scope.error is None:
+            store.put_sync_run(con, scope.account, scope.region, proposal_id=new_id,
+                               calls=scope.calls, denied=scope.denied, now=now)
+    return _proposal_result(new_id, stored, body, json_mode=json_mode)
+
+
+def _fresh_age(con, args, max_age, now):
+    """The oldest recorded sync age when every selected scope is younger."""
+    targets = syncer.select_targets(con, account=args.account, provider=args.provider)
+    rows = store.get_sync_runs(con)
+    ages = []
+    for target in targets:
+        scoped = [
+            row for row in rows if row["account"] == target.account
+            and (args.region is None or row["region"] == args.region)
+        ]
+        if not scoped:
+            return None
+        ages.extend(
+            int((plan.parse_utc(now) - plan.parse_utc(row["at"])).total_seconds())
+            for row in scoped
+        )
+    oldest = max(ages) if ages else None
+    if oldest is None or oldest >= max_age:      # younger only: equality is not fresh
+        return None
+    return oldest
+
+
+def _apply_proposal(con, proposal_id, now, *, json_mode):
+    proposal = store.get_proposal(con, proposal_id)
+    if proposal is None:
+        raise model.Refused(
+            "unknown_proposal", "no proposal %r; run the dry run again" % (proposal_id,),
+            field="proposal",
+        )
+    if plan.is_expired(proposal["expires_at"], now):
+        raise model.Refused(
+            "expired",
+            "proposal %s expired at %s; read a fresh one"
+            % (proposal_id, proposal["expires_at"]),
+            field="proposal",
+        )
+
+    body = proposal["body"]
+    targets = [
+        syncer.Target(row["provider"], row["account"]) for row in body.get("targets", [])
+    ]
+    if not targets:
+        targets = syncer.select_targets(con)
+    reading = syncer.read_clouds(con, targets, region=body.get("region"))
+    changes, matched = syncer.build_changes(con, reading)
+    changes = syncer.sort_changes(changes)
+    new_id = syncer.changes_id(changes)
+
+    if new_id != proposal_id:
+        fresh_body = syncer.body_of(reading, changes, targets, body.get("region"))
+        store.put_proposal(con, "sync", fresh_body, proposal_id=new_id, now=now)
+        error = "the cloud changed since proposal %s" % proposal_id
+        hint = "try: hermes ops sync --apply %s" % new_id
+        stderr = "" if json_mode else "refused: %s | %s\n" % (error, hint)
+        stored = store.get_proposal(con, new_id)
+        if json_mode:
+            payload = {
+                "ok": False, "exit": EXIT_REFUSED, "rule": "changed", "error": error,
+                "proposal": _proposal_payload(new_id, stored, fresh_body),
+            }
+            return EXIT_REFUSED, json.dumps(payload) + "\n", stderr
+        return EXIT_REFUSED, _proposal_text(new_id, stored, fresh_body), stderr
+
+    if proposal["applied_at"] is not None:
+        if json_mode:
+            return EXIT_OK, json.dumps({
+                "ok": True, "exit": EXIT_OK, "applied": proposal_id, "already_applied": True,
+            }) + "\n", ""
+        return EXIT_OK, "already applied\n", ""
+
+    written = store.apply_sync(
+        con, proposal_id, changes, matched, body.get("scopes", []), now=now,
+    )
+    if json_mode:
+        return EXIT_OK, json.dumps({
+            "ok": True, "exit": EXIT_OK, "applied": proposal_id, "written": written,
+        }) + "\n", ""
+    return EXIT_OK, (
+        "sync applied %s: %d observe, %d new-incarnation written;"
+        " %d untracked, %d drift stored\n"
+        % (proposal_id, written["observe"], written["new_incarnation"],
+           written["untracked"], written["drift"])
+    ), ""
+
+
+def _proposal_payload(proposal_id, stored, body) -> dict:
+    return {
+        "id": proposal_id,
+        "expires_at": stored["expires_at"],
+        "calls": body["calls"],
+        "denied": body["denied"],
+        "scopes": body["scopes"],
+        "changes": body["changes"],
+    }
+
+
+def _proposal_result(proposal_id, stored, body, *, json_mode):
+    if json_mode:
+        payload = {
+            "ok": True, "exit": EXIT_OK, "fresh": False,
+            "proposal": _proposal_payload(proposal_id, stored, body),
+        }
+        return EXIT_OK, json.dumps(payload) + "\n", ""
+    return EXIT_OK, _proposal_text(proposal_id, stored, body), ""
+
+
+def _proposal_text(proposal_id, stored, body) -> str:
+    lines = [
+        "sync proposal %s  (%d scans, %d calls, %d denied)"
+        % (proposal_id, len(body["scopes"]), body["calls"], body["denied"])
+    ]
+    if not body["changes"]:
+        lines.append("no changes")
+    for change in body["changes"]:
+        kind = change["kind"]
+        scope = "%s %s/%s" % (
+            change["provider"], _value_text(change["account"]),
+            _value_text(change.get("region")),
+        )
+        if kind == "observe":
+            lines.append("observe  %s  %s: %s -> %s" % (
+                _value_text(change["card"]), change["field"],
+                _value_text(change["old"]), _value_text(change["new"]),
+            ))
+        elif kind == "new-incarnation":
+            lines.append("new-incarnation  %s  %s -> %s" % (
+                _value_text(change["card"]), _value_text(change["old"]),
+                _value_text(change["new"]),
+            ))
+        elif kind == "drift":
+            lines.append("drift  %s  %s: card %s, cloud %s" % (
+                _value_text(change["card"]), change["field"],
+                _value_text(change["old"]), _value_text(change["new"]),
+            ))
+        elif kind == "untracked":
+            lines.append("untracked  %s %s  %s %s" % (
+                scope, _value_text(change["provider_id"]),
+                _value_text(change.get("size")), _value_text(change["new"]),
+            ))
+        elif kind == "unknown":
+            lines.append("UNKNOWN  %s %s: %s" % (
+                scope, change["field"], _value_text(change.get("detail")),
+            ))
+    lines.append("apply: hermes ops sync --apply %s  (valid until %s)"
+                 % (proposal_id, stored["expires_at"]))
+    return "\n".join(lines) + "\n"
+
+
 # --- read verbs ------------------------------------------------------------------
 
 def _verb_show(con, args, *, now, json_mode):
@@ -472,11 +809,24 @@ def _verb_list(con, args, *, now, json_mode):
         state = model.coerce("state", state)
     payload = views.list_view(con, state=state, include_destroyed=args.all, now=now,
                               stale_hours=args.stale_hours)
+    runs = store.get_sync_runs(con)
+    sync_info = None
+    if runs:
+        oldest = max(
+            int((plan.parse_utc(now) - plan.parse_utc(row["at"])).total_seconds())
+            for row in runs
+        )
+        sync_info = {
+            "oldest_age_s": oldest, "scopes": len(runs),
+            "drift": len(store.list_drift(con)), "untracked": len(store.list_untracked(con)),
+        }
     if json_mode:
         data = dict(payload)
         data["fleet_dollars_per_day"] = payload["summary"]["dollars_per_day"]
         data["unpriced"] = payload["summary"]["unpriced"]
         data["cards_total"] = payload["summary"]["cards_total"]
+        if sync_info is not None:
+            data["sync"] = sync_info
         return EXIT_OK, json.dumps(data) + "\n", ""
 
     lines = []
@@ -488,6 +838,11 @@ def _verb_list(con, args, *, now, json_mode):
     for card in payload["cards"]:
         lines.append(_card_line(card))
     lines.append(cost.fleet_line(payload["summary"]))
+    if sync_info is not None:
+        lines.append("sync: oldest %s ago, drift %d, untracked %d" % (
+            syncer.age_label(sync_info["oldest_age_s"]),
+            sync_info["drift"], sync_info["untracked"],
+        ))
     return EXIT_OK, "\n".join(lines) + "\n", ""
 
 

@@ -1,0 +1,67 @@
+"""spawn.py tests: one narrow wrapper around subprocess.run.
+
+The conftest replaces `spawn.run_command` with a bomb for every test so no test
+can start a process by accident. This file saves the real function at import time
+and patches `spawn.subprocess.run` with a fake when it needs to exercise it.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+import spawn
+
+REAL_RUN_COMMAND = spawn.run_command
+
+
+def test_run_command_calls_subprocess_run_exactly(monkeypatch):
+    seen = {}
+
+    def fake(argv, **kwargs):
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        return subprocess.CompletedProcess(argv, 0, "the-output", "the-error")
+
+    monkeypatch.setattr(spawn, "run_command", REAL_RUN_COMMAND)
+    monkeypatch.setattr(spawn.subprocess, "run", fake)
+
+    done = spawn.run_command(["aws", "--version"], timeout=60)
+    assert done == spawn.Completed(rc=0, stdout="the-output", stderr="the-error")
+    assert seen["argv"] == ["aws", "--version"]
+    assert seen["kwargs"] == {
+        "capture_output": True, "text": True, "timeout": 60,
+        "stdin": subprocess.DEVNULL, "check": False,
+    }
+    assert "shell" not in seen["kwargs"]
+    assert spawn.Completed(7) == spawn.Completed(7, "", "")
+
+
+def test_run_command_maps_timeout_and_missing(monkeypatch):
+    monkeypatch.setattr(spawn, "run_command", REAL_RUN_COMMAND)
+
+    def timeout(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(spawn.subprocess, "run", timeout)
+    with pytest.raises(spawn.SpawnError) as excinfo:
+        spawn.run_command(["aws"], timeout=60)
+    assert excinfo.value.kind == "timeout"
+
+    def missing(argv, **kwargs):
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(spawn.subprocess, "run", missing)
+    with pytest.raises(spawn.SpawnError) as excinfo:
+        spawn.run_command(["aws"], timeout=60)
+    assert excinfo.value.kind == "missing"
+
+
+def test_spawn_is_the_only_module_with_subprocess():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    modules = sorted(path.name for path in root.glob("*.py")
+                     if "subprocess" in path.read_text(encoding="utf-8"))
+    assert modules == ["spawn.py"], modules

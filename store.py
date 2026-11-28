@@ -556,37 +556,58 @@ def get_proposal(con: sqlite3.Connection, proposal_id) -> Optional[dict]:
     return proposal
 
 
+def _proposal_to_apply(con, proposal_id, stamp):
+    """The shared unknown / applied / expired rules; never writes anything."""
+    proposal = get_proposal(con, proposal_id)
+    if proposal is None:
+        raise model.Refused(
+            "unknown_proposal",
+            "no proposal %r; run the dry run again" % (proposal_id,),
+            field="proposal",
+        )
+    if proposal["applied_at"] is not None:
+        raise model.Refused(
+            "applied",
+            "proposal %s was already applied at %s" % (proposal_id, proposal["applied_at"]),
+            field="proposal",
+        )
+    if plan.is_expired(proposal["expires_at"], stamp):
+        raise model.Refused(
+            "expired",
+            "proposal %s expired at %s; read a fresh one"
+            % (proposal_id, proposal["expires_at"]),
+            field="proposal",
+        )
+    return proposal
+
+
+def _mark_applied_core(con, proposal_id, *, stamp) -> None:
+    _proposal_to_apply(con, proposal_id, stamp)
+    con.execute("UPDATE proposal SET applied_at = ? WHERE id = ?", (stamp, proposal_id))
+
+
 def mark_proposal_applied(con: sqlite3.Connection, proposal_id, *, now=None) -> dict:
     """Stamp `applied_at` once: unknown, already applied and expired ids are refused."""
     stamp = now or now_utc()
     con.execute("BEGIN IMMEDIATE")
     try:
-        proposal = get_proposal(con, proposal_id)
-        if proposal is None:
-            raise model.Refused(
-                "unknown_proposal",
-                "no proposal %r; run the dry run again" % (proposal_id,),
-                field="proposal",
-            )
-        if proposal["applied_at"] is not None:
-            raise model.Refused(
-                "applied",
-                "proposal %s was already applied at %s" % (proposal_id, proposal["applied_at"]),
-                field="proposal",
-            )
-        if plan.is_expired(proposal["expires_at"], stamp):
-            raise model.Refused(
-                "expired",
-                "proposal %s expired at %s; read a fresh one"
-                % (proposal_id, proposal["expires_at"]),
-                field="proposal",
-            )
-        con.execute("UPDATE proposal SET applied_at = ? WHERE id = ?", (stamp, proposal_id))
+        _mark_applied_core(con, proposal_id, stamp=stamp)
         con.execute("COMMIT")
     except BaseException:
         _rollback(con)
         raise
     return get_proposal(con, proposal_id)
+
+
+def _put_sync_run_core(con, account, region, *, proposal_id, calls, denied, stamp) -> None:
+    con.execute(
+        "INSERT INTO sync_run (account, region, at, proposal_id, calls, denied)"
+        " VALUES (?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(account, region) DO UPDATE SET at = excluded.at,"
+        " proposal_id = excluded.proposal_id, calls = excluded.calls,"
+        " denied = excluded.denied",
+        (account, region, stamp, proposal_id, calls, denied),
+    )
 
 
 def put_sync_run(con: sqlite3.Connection, account, region, *, proposal_id, calls, denied,
@@ -595,14 +616,8 @@ def put_sync_run(con: sqlite3.Connection, account, region, *, proposal_id, calls
     stamp = now or now_utc()
     con.execute("BEGIN IMMEDIATE")
     try:
-        con.execute(
-            "INSERT INTO sync_run (account, region, at, proposal_id, calls, denied)"
-            " VALUES (?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(account, region) DO UPDATE SET at = excluded.at,"
-            " proposal_id = excluded.proposal_id, calls = excluded.calls,"
-            " denied = excluded.denied",
-            (account, region, stamp, proposal_id, calls, denied),
-        )
+        _put_sync_run_core(con, account, region, proposal_id=proposal_id, calls=calls,
+                           denied=denied, stamp=stamp)
         con.execute("COMMIT")
     except BaseException:
         _rollback(con)
@@ -618,9 +633,7 @@ def get_sync_runs(con: sqlite3.Connection) -> list:
     ]
 
 
-def replace_untracked(con: sqlite3.Connection, account, region, rows, *, now=None) -> int:
-    """Replace the untracked list of one scope; returns how many rows were written."""
-    stamp = now or now_utc()
+def _replace_untracked_core(con, account, region, rows, *, stamp) -> int:
     values = []
     for row in rows:
         for key in UNTRACKED_REQUIRED:
@@ -630,23 +643,29 @@ def replace_untracked(con: sqlite3.Connection, account, region, rows, *, now=Non
             row["provider_id"], row["provider"], account, region, row.get("size"),
             row["state"], row.get("dollars_per_day"), stamp,
         ))
+    con.execute(
+        "DELETE FROM untracked WHERE account = ? AND region = ?", (account, region)
+    )
+    for value in values:
+        con.execute(
+            "INSERT INTO untracked (provider_id, provider, account, region, size, state,"
+            " dollars_per_day, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            value,
+        )
+    return len(values)
 
+
+def replace_untracked(con: sqlite3.Connection, account, region, rows, *, now=None) -> int:
+    """Replace the untracked list of one scope; returns how many rows were written."""
+    stamp = now or now_utc()
     con.execute("BEGIN IMMEDIATE")
     try:
-        con.execute(
-            "DELETE FROM untracked WHERE account = ? AND region = ?", (account, region)
-        )
-        for value in values:
-            con.execute(
-                "INSERT INTO untracked (provider_id, provider, account, region, size, state,"
-                " dollars_per_day, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                value,
-            )
+        written = _replace_untracked_core(con, account, region, rows, stamp=stamp)
         con.execute("COMMIT")
     except BaseException:
         _rollback(con)
         raise
-    return len(values)
+    return written
 
 
 def list_untracked(con: sqlite3.Connection) -> list:
@@ -658,36 +677,41 @@ def list_untracked(con: sqlite3.Connection) -> list:
     ]
 
 
+def _replace_drift_core(con, account, region, rows, *, stamp) -> int:
+    written = 0
+    con.execute(
+        "DELETE FROM drift WHERE card IN"
+        " (SELECT name FROM card WHERE account = ? AND region = ?)",
+        (account, region),
+    )
+    for row in rows:
+        card = row.get("card")
+        known = con.execute(
+            "SELECT 1 FROM card WHERE name = ? AND account = ? AND region = ?",
+            (card, account, region),
+        ).fetchone()
+        if known is None:
+            raise model.Refused(
+                "unknown_card",
+                "no card named %r in %s/%s" % (card, account, region),
+                field="card",
+            )
+        con.execute(
+            "INSERT INTO drift (card, field, cloud_value, card_value, seen_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (card, row.get("field"), _text(row.get("cloud_value")),
+             _text(row.get("card_value")), stamp),
+        )
+        written += 1
+    return written
+
+
 def replace_drift(con: sqlite3.Connection, account, region, rows, *, now=None) -> int:
     """Replace the open drift of one scope; a card outside the scope is refused."""
     stamp = now or now_utc()
-    written = 0
     con.execute("BEGIN IMMEDIATE")
     try:
-        con.execute(
-            "DELETE FROM drift WHERE card IN"
-            " (SELECT name FROM card WHERE account = ? AND region = ?)",
-            (account, region),
-        )
-        for row in rows:
-            card = row.get("card")
-            known = con.execute(
-                "SELECT 1 FROM card WHERE name = ? AND account = ? AND region = ?",
-                (card, account, region),
-            ).fetchone()
-            if known is None:
-                raise model.Refused(
-                    "unknown_card",
-                    "no card named %r in %s/%s" % (card, account, region),
-                    field="card",
-                )
-            con.execute(
-                "INSERT INTO drift (card, field, cloud_value, card_value, seen_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (card, row.get("field"), _text(row.get("cloud_value")),
-                 _text(row.get("card_value")), stamp),
-            )
-            written += 1
+        written = _replace_drift_core(con, account, region, rows, stamp=stamp)
         con.execute("COMMIT")
     except BaseException:
         _rollback(con)
@@ -720,3 +744,136 @@ def log_run(con: sqlite3.Connection, name, command, *, actor="agent", now=None) 
         _rollback(con)
         raise
     return row_id
+
+
+def apply_sync(con: sqlite3.Connection, proposal_id, changes, matched, scopes, *, now=None) -> dict:
+    """Write one sync proposal in a single transaction.
+
+    Only observed fields and incarnations are written to cards; state and size
+    drift is stored, never applied. Scopes whose list call failed are skipped
+    entirely, so a failed scan never looks fresh or erases earlier findings.
+    """
+    stamp = now or now_utc()
+    counts = {"observe": 0, "new_incarnation": 0, "untracked": 0, "drift": 0}
+    touched = set()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        _proposal_to_apply(con, proposal_id, stamp)
+
+        # New incarnations first: their `last_address` is the card's current
+        # address, exactly as observe_card closes an incarnation.
+        for change in changes:
+            if change["kind"] != "new-incarnation":
+                continue
+            name = change["card"]
+            row = _require_card(con, name)
+            note = "sync %s/%s %s" % (
+                change.get("account"), change.get("region"), proposal_id,
+            )
+            open_row = _open_incarnation(con, name)
+            if open_row is None:
+                highest = con.execute(
+                    "SELECT COALESCE(MAX(n), 0) FROM incarnation WHERE card = ?", (name,)
+                ).fetchone()[0]
+                con.execute(
+                    "INSERT INTO incarnation (card, n, provider_id, started_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (name, highest + 1, change["new"], stamp),
+                )
+                _append_log(con, stamp, name, "incarnation", None, change["new"],
+                            "observe", "sync", note)
+            else:
+                if open_row["provider_id"] != change["old"]:
+                    raise model.Refused(
+                        "stale",
+                        "card %r incarnation is %r, not %r"
+                        % (name, open_row["provider_id"], change["old"]),
+                        field="incarnation",
+                    )
+                con.execute(
+                    "UPDATE incarnation SET ended_at = ?, last_address = ?"
+                    " WHERE card = ? AND n = ?",
+                    (stamp, row["address"], name, open_row["n"]),
+                )
+                _append_log(con, stamp, name, "incarnation", change["old"], None,
+                            "observe", "sync", note)
+                con.execute(
+                    "INSERT INTO incarnation (card, n, provider_id, started_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (name, open_row["n"] + 1, change["new"], stamp),
+                )
+                _append_log(con, stamp, name, "incarnation", None, change["new"],
+                            "observe", "sync", note)
+            touched.add(name)
+            counts["new_incarnation"] += 1
+
+        for change in changes:
+            if change["kind"] != "observe":
+                continue
+            name = change["card"]
+            field = change["field"]
+            model.check_owner(field, "observe")   # declared fields never get here
+            value = model.coerce(field, change["new"])
+            row = _require_card(con, name)
+            if row[field] != change["old"]:
+                raise model.Refused(
+                    "stale",
+                    "card %r %s changed: expected %r, found %r"
+                    % (name, field, change["old"], row[field]),
+                    field=field,
+                )
+            note = "sync %s/%s %s" % (
+                change.get("account"), change.get("region"), proposal_id,
+            )
+            _apply_columns(con, name, {field: value})
+            _append_log(con, stamp, name, field, row[field], value, "observe", "sync", note)
+            touched.add(name)
+            counts["observe"] += 1
+
+        for entry in matched or []:
+            how = "sync %s/%s %s" % (entry["account"], entry["region"], proposal_id)
+            con.execute(
+                "UPDATE card SET last_observed_at = ?, last_observed_how = ? WHERE name = ?",
+                (stamp, how, entry["card"]),
+            )
+        for name in touched:
+            _apply_columns(con, name, {"updated_at": stamp})
+
+        for scope in scopes or []:
+            if not scope.get("ok"):
+                continue
+            account, region = scope["account"], scope["region"]
+            untracked_rows = [
+                {
+                    "provider_id": change["provider_id"], "provider": change["provider"],
+                    "size": change.get("size"), "state": change["new"],
+                    "dollars_per_day": None,
+                }
+                for change in changes
+                if change["kind"] == "untracked" and change["account"] == account
+                and change["region"] == region
+            ]
+            drift_rows = [
+                {
+                    "card": change["card"], "field": change["field"],
+                    "cloud_value": change["new"], "card_value": change["old"],
+                }
+                for change in changes
+                if change["kind"] == "drift" and change["account"] == account
+                and change["region"] == region
+            ]
+            counts["untracked"] += _replace_untracked_core(
+                con, account, region, untracked_rows, stamp=stamp
+            )
+            counts["drift"] += _replace_drift_core(con, account, region, drift_rows, stamp=stamp)
+            _put_sync_run_core(
+                con, account, region, proposal_id=proposal_id,
+                calls=scope.get("calls", 0), denied=scope.get("denied", 0), stamp=stamp,
+            )
+
+        _mark_applied_core(con, proposal_id, stamp=stamp)
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return counts

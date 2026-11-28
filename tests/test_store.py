@@ -984,3 +984,165 @@ def test_new_tables_survive_a_refusal_atomically(tmp_path):
     store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p1", calls=1, denied=0,
                        now=NOW)
     assert len(store.get_sync_runs(con)) == 1
+
+
+# --- OPS-5: apply_sync ---------------------------------------------------------
+
+SCOPE = {"provider": "aws", "account": "prod", "region": "ap-southeast-1",
+         "ok": True, "calls": 2, "denied": 0}
+HOW = "sync prod/ap-southeast-1 sync1"
+APPLY_AT = "2026-11-27T11:05:00Z"
+SYNC_EXPIRY = "2026-11-27T11:15:00Z"
+
+
+def _sync_change(kind, field, old, new, card=None, provider_id=None, **extra):
+    row = {
+        "kind": kind, "card": card, "provider": "aws", "account": "prod",
+        "region": "ap-southeast-1", "provider_id": provider_id, "field": field,
+        "old": old, "new": new, "detail": None,
+    }
+    row.update(extra)
+    return row
+
+
+def _sync_card(con):
+    _add(con, "sync-card", region="ap-southeast-1")
+    store.observe_card(
+        con, "sync-card", {"state": "running", "address": "1.1.1.1", "size_slug": "t3.micro"},
+        how="seed", incarnation="i-1", now=NOW,
+    )
+
+
+def _sync_proposal(con, scopes=(SCOPE,)):
+    return store.put_proposal(con, "sync", {
+        "targets": [{"provider": "aws", "account": "prod"}], "region": None,
+        "scopes": list(scopes), "calls": 2, "denied": 0, "changes": [],
+    }, proposal_id="sync1", now=T1)
+
+
+def test_apply_sync_writes_exactly_the_proposal(tmp_path):
+    con = _store(tmp_path)
+    _sync_card(con)
+    _sync_proposal(con)
+    changes = [
+        _sync_change("observe", "address", "1.1.1.1", "2.2.2.2", card="sync-card",
+                     provider_id="i-1"),
+        _sync_change("new-incarnation", "incarnation", "i-1", "i-2", card="sync-card",
+                     provider_id="i-2"),
+        _sync_change("untracked", "untracked", None, "running", provider_id="i-9",
+                     size="t3.nano"),
+        _sync_change("drift", "state", "running", "stopped", card="sync-card",
+                     provider_id="i-1"),
+    ]
+    matched = [{"card": "sync-card", "account": "prod", "region": "ap-southeast-1"}]
+    counts = store.apply_sync(con, "sync1", changes, matched, [SCOPE], now=APPLY_AT)
+    assert counts == {"observe": 1, "new_incarnation": 1, "untracked": 1, "drift": 1}
+
+    card = store.get_card(con, "sync-card")
+    assert (card["address"], card["state"], card["purpose"]) == (
+        "2.2.2.2", "running", "record",
+    )                                            # drift and declared fields are untouched
+    assert (card["last_observed_at"], card["last_observed_how"]) == (APPLY_AT, HOW)
+    assert [(row["n"], row["provider_id"], row["ended_at"], row["last_address"])
+            for row in store.get_incarnations(con, "sync-card")] == [
+        (1, "i-1", APPLY_AT, "1.1.1.1"), (2, "i-2", None, None),
+    ]
+    rows = list(reversed([row for row in store.get_log(con, "sync-card", limit=1000)
+                          if row["actor"] == "sync"]))
+    assert [(row["field"], row["kind"], row["note"]) for row in rows] == [
+        ("incarnation", "observe", HOW), ("incarnation", "observe", HOW),
+        ("address", "observe", HOW),
+    ]
+    assert [row["new"] for row in rows] == [None, "i-2", "2.2.2.2"]
+    assert all(row["kind"] == "observe" for row in rows)
+    untracked = store.list_untracked(con)
+    assert [(row["provider_id"], row["size"], row["state"], row["dollars_per_day"],
+             row["seen_at"]) for row in untracked] == [("i-9", "t3.nano", "running", None, APPLY_AT)]
+    assert [(row["card"], row["field"], row["cloud_value"], row["card_value"])
+            for row in store.list_drift(con)] == [("sync-card", "state", "stopped", "running")]
+    assert [(row["at"], row["proposal_id"], row["calls"], row["denied"])
+            for row in store.get_sync_runs(con)] == [(APPLY_AT, "sync1", 2, 0)]
+    assert store.get_proposal(con, "sync1")["applied_at"] == APPLY_AT
+    con.close()
+
+
+def test_apply_sync_stale_old_rolls_everything_back(tmp_path):
+    con = _store(tmp_path)
+    _sync_card(con)
+    _sync_proposal(con)
+    before_card = store.get_card(con, "sync-card")
+    before_log = _count(con, "change_log")
+    changes = [
+        _sync_change("observe", "address", "1.1.1.1", "2.2.2.2", card="sync-card",
+                     provider_id="i-1"),
+        _sync_change("observe", "cpu_count", 99, 4, card="sync-card", provider_id="i-1"),
+        _sync_change("untracked", "untracked", None, "running", provider_id="i-9"),
+    ]
+    with pytest.raises(model.Refused) as excinfo:
+        store.apply_sync(con, "sync1", changes, [], [SCOPE], now=APPLY_AT)
+    assert excinfo.value.rule == "stale"
+    assert con.in_transaction is False
+    assert store.get_card(con, "sync-card") == before_card
+    assert _count(con, "change_log") == before_log
+    assert store.list_untracked(con) == [] and store.list_drift(con) == []
+    assert store.get_sync_runs(con) == []
+    assert store.get_proposal(con, "sync1")["applied_at"] is None
+
+
+def test_apply_sync_proposal_rules_and_lock(tmp_path):
+    con = _store(tmp_path)
+    _sync_card(con)
+    with pytest.raises(model.Refused) as excinfo:
+        store.apply_sync(con, "nope", [], [], [], now=APPLY_AT)
+    assert excinfo.value.rule == "unknown_proposal"
+
+    _sync_proposal(con)
+    statements = []
+    con.set_trace_callback(statements.append)
+    try:
+        with pytest.raises(model.Refused) as excinfo:
+            store.apply_sync(con, "sync1", [], [], [], now=SYNC_EXPIRY)
+    finally:
+        con.set_trace_callback(None)
+    assert excinfo.value.rule == "expired"
+    assert _first_begin_immediate(statements) == 0
+    assert store.get_proposal(con, "sync1")["applied_at"] is None
+
+    assert store.apply_sync(con, "sync1", [], [], [], now=T1) == {
+        "observe": 0, "new_incarnation": 0, "untracked": 0, "drift": 0,
+    }
+    with pytest.raises(model.Refused) as excinfo:
+        store.apply_sync(con, "sync1", [], [], [], now=APPLY_AT)
+    assert excinfo.value.rule == "applied"
+    con.close()
+
+
+def test_apply_sync_refuses_declared_fields_and_failed_scopes(tmp_path):
+    con = _store(tmp_path)
+    _sync_card(con)
+    _sync_proposal(con)
+    before_log = _count(con, "change_log")
+    with pytest.raises(model.Refused) as excinfo:
+        store.apply_sync(con, "sync1", [
+            _sync_change("observe", "purpose", "record", "stolen", card="sync-card"),
+        ], [], [SCOPE], now=APPLY_AT)
+    assert excinfo.value.rule == "wrong_verb"
+    assert _count(con, "change_log") == before_log
+
+    # A scope that failed its list call writes nothing and keeps the old findings.
+    store.replace_untracked(con, "prod", "ap-southeast-1", [
+        {"provider_id": "i-8", "provider": "aws", "state": "running"},
+    ], now=NOW)
+    store.replace_drift(con, "prod", "ap-southeast-1", [
+        {"card": "sync-card", "field": "size_slug", "cloud_value": "x", "card_value": "y"},
+    ], now=NOW)
+    failed = dict(SCOPE, ok=False)
+    counts = store.apply_sync(con, "sync1", [
+        _sync_change("untracked", "untracked", None, "running", provider_id="i-9"),
+        _sync_change("drift", "state", "running", "stopped", card="sync-card"),
+    ], [], [failed], now=APPLY_AT)
+    assert counts == {"observe": 0, "new_incarnation": 0, "untracked": 0, "drift": 0}
+    assert [row["provider_id"] for row in store.list_untracked(con)] == ["i-8"]
+    assert [row["field"] for row in store.list_drift(con)] == ["size_slug"]
+    assert store.get_sync_runs(con) == []
+    con.close()
