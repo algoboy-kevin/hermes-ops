@@ -171,8 +171,9 @@ def test_core_section_is_pure() -> None:
 #: markers (inclusive). Re-pinned once, on the owner's 2026-11-27 review of the installed page
 #: (OPS-17): `RESERVED.header` (the header's Sync all) was removed and `EMPTY_TEXT` lost its
 #: duplicate "No cards yet." and its backticks; the diff against def6106 is exactly those two
-#: hunks. Any other core change must fail this test.
-CORE_SHA256 = "ec575c03fc69152e68021ae8e5d9df942effa156465f4fde8ade587b2f95cf8e"
+#: hunks. Any other core change must fail this test. Re-pinned a second time by the v0.1.0
+#: version bump (`const VERSION` is inside the core): that line is the only difference.
+CORE_SHA256 = "b5ff4991288131ccac98f93058d09b4030828e1016fa7dc04d81e54fd18a5055"
 
 
 def core_bytes(text: str) -> bytes:

@@ -3,7 +3,7 @@
   "label": "Ops",
   "description": "Read-only data routes for the ops plugin: one list of machine cards with cost per day, mounted builds, staleness and mismatch, and one card detail with its incarnations and change log. The interface lives in the desktop page (OPS-14/15); this backend only reads.",
   "icon": "Server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "tab": {
     "hidden": true
   },

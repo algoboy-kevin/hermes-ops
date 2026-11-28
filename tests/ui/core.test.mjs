@@ -397,5 +397,8 @@ test("test_paths", () => {
   assert.equal(core.cardsPath, "/cards")
   assert.equal(core.cardPath("a b/c"), "/cards/a%20b%2Fc")
   assert.equal(core.cardPath("gms-recorder"), "/cards/gms-recorder")
-  assert.deepEqual([core.ROUTE, core.PLUGIN_ID, core.VERSION], ["/ops", "ops", "0.0.0"])
+  // The version is read from plugin.yaml, not pinned here, so a release bump needs no edit.
+  const yamlVersion = /^version:\s*"?([^"\s]+)"?\s*$/m.exec(
+    fs.readFileSync(path.join(ROOT, "plugin.yaml"), "utf8"))[1]
+  assert.deepEqual([core.ROUTE, core.PLUGIN_ID, core.VERSION], ["/ops", "ops", yamlVersion])
 })
