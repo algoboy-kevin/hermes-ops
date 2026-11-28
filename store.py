@@ -106,10 +106,25 @@ def _migration_2(con: sqlite3.Connection) -> None:
     )
 
 
+def _migration_3(con: sqlite3.Connection) -> None:
+    """v0.2.0: the six observed fields `check` writes (OPS-8, ruling 1).
+
+    Every column is nullable: a v2 row has never been probed, and "not known" is
+    the honest value. One `execute` per statement, as migration 2 does.
+    """
+    con.execute("ALTER TABLE card ADD COLUMN uptime_s INTEGER")
+    con.execute("ALTER TABLE card ADD COLUMN process_alive TEXT")
+    con.execute("ALTER TABLE card ADD COLUMN newest_file_age_s INTEGER")
+    con.execute("ALTER TABLE card ADD COLUMN watch_free_gb INTEGER")
+    con.execute("ALTER TABLE card ADD COLUMN liveness TEXT")
+    con.execute("ALTER TABLE card ADD COLUMN services TEXT")
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "baseline: card, incarnation, mount, change_log, index", _migration_1),
     (2, "v0.2.0: watch fields, allow_run, proposal, sync_run, untracked, drift",
      _migration_2),
+    (3, "v0.2.0: liveness, uptime and services", _migration_3),
 ]
 
 LATEST_VERSION = max(version for version, _description, _apply in MIGRATIONS)

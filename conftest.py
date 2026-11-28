@@ -17,6 +17,7 @@ import pytest  # noqa: E402
 
 import providers  # noqa: E402
 import spawn  # noqa: E402
+import sshrun  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +34,8 @@ def _no_process_and_no_registered_provider(monkeypatch):
     monkeypatch.setattr(spawn, "run_command", bomb)
     yield
     providers.reset()
+    # A runner registered by one test must never answer for the next one.
+    sshrun.reset_runner()
 
 
 @pytest.fixture(autouse=True)

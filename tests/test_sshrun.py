@@ -96,3 +96,36 @@ def test_sshrun_module_has_no_process_or_network_access():
     text = SSHRUN_SOURCE.read_text(encoding="utf-8")
     for token in ("subprocess", "socket", "os.environ"):
         assert token not in text, token
+
+
+# --- the runner registry (OPS-8) -------------------------------------------------
+
+def test_set_runner_is_what_get_runner_answers():
+    stub = sshrun.StubSsh(script={"nproc": sshrun.SshResult(0, "4\n", "")})
+    sshrun.set_runner(stub)
+    assert sshrun.get_runner() is stub
+    assert sshrun.get_runner() is stub
+
+
+def test_reset_runner_forgets_the_registered_one():
+    sshrun.set_runner(sshrun.StubSsh())
+    sshrun.reset_runner()
+    runner = sshrun.get_runner()
+    import sshreal
+
+    assert isinstance(runner, sshreal.RealSsh)
+    assert sshrun.get_runner() is runner          # built once, then cached
+
+
+def test_get_runner_defaults_to_the_real_runner():
+    import sshreal
+
+    sshrun.reset_runner()
+    assert isinstance(sshrun.get_runner(), sshreal.RealSsh)
+
+
+def test_conftest_forgets_a_registered_runner_between_tests():
+    """The autouse fixture resets the slot, so the earlier test's runner is gone."""
+    assert sshrun._runner is None                 # the previous test cached a RealSsh
+    sshrun.set_runner(sshrun.StubSsh(script={"nproc": sshrun.SshResult(0, "9\n", "")}))
+    assert sshrun.get_runner().run(sshrun.SshTarget(host="box"), "nproc").stdout == "9\n"

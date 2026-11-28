@@ -22,14 +22,17 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import cloud, cost, lifecycle, model, plan, providers, store, syncer, views
+    from . import (cloud, cost, lifecycle, model, plan, probe, providers, sshrun, store,
+                   syncer, views)
 except ImportError:
     import cloud  # type: ignore[no-redef]
     import cost  # type: ignore[no-redef]
     import lifecycle  # type: ignore[no-redef]
     import model  # type: ignore[no-redef]
     import plan  # type: ignore[no-redef]
+    import probe  # type: ignore[no-redef]
     import providers  # type: ignore[no-redef]
+    import sshrun  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
     import syncer  # type: ignore[no-redef]
     import views  # type: ignore[no-redef]
@@ -42,12 +45,13 @@ EXIT_USAGE = 2
 NOT_IMPLEMENTED_EXIT = EXIT_USAGE
 
 STUB_VERBS = (
-    "check", "ssh", "run", "tunnel", "destroy", "create", "deploy", "fetch",
+    "ssh", "run", "tunnel", "destroy", "create", "deploy", "fetch",
 )
 #: OPS-10: start and stop act on the provider interface, guarded by a plan id.
 LIFECYCLE_VERBS = ("start", "stop")
 CLOUD_VERBS = ("sync",)
-WRITE_VERBS = ("add", "set", "observe", "adopt")
+#: OPS-8: check writes observed fields and mounts with actor `check`.
+WRITE_VERBS = ("add", "set", "observe", "adopt", "check")
 READ_VERBS = ("show", "list", "log", "lint")
 VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS
 
@@ -69,9 +73,10 @@ USAGE_LINES = (
     "  sync [--account A] [--region R] [--provider aws|digitalocean] [--max-age 5m]",
     "      [--apply ID] [--json]",
     "  adopt PROVIDER_ID NAME [--note T] [--dry-run] [--actor A] [--json]",
+    "  check NAME [--dry-run] [--actor A] [--json]",
     "  start NAME [--yes] [--plan ID] [--actor A] [--json]",
     "  stop NAME [--yes] [--plan ID] [--actor A] [--json]",
-    "  check ssh run tunnel destroy create deploy fetch   (not implemented yet)",
+    "  ssh run tunnel destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
     "start and stop without --yes store a plan and print it (--yes --plan ID acts);",
@@ -158,6 +163,10 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
                          help="Provider id from the last sync's untracked list")
     p_adopt.add_argument("name", help="Card name: lowercase, hyphenated, 3-40 chars")
     _write_options(p_adopt, note=True)
+
+    p_check = subs.add_parser("check", help="Probe the host once and record what it sees")
+    p_check.add_argument("name", help="Card name")
+    _write_options(p_check, note=False)
 
     p_show = subs.add_parser("show", help="Every field, mount, incarnation and recent log")
     p_show.add_argument("name", help="Card name")
@@ -296,6 +305,7 @@ def _run_verb(args, action, context, *, db, now, actor, json_mode):
                 "set": _verb_set,
                 "observe": _verb_observe,
                 "adopt": _verb_adopt,
+                "check": _verb_check,
                 "sync": _verb_sync,
                 "start": _verb_start,
                 "stop": _verb_stop,
@@ -534,6 +544,109 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
     lines += [prefix + "missing  " + field for field in (missing or ["none"])]
     lines.append(prefix + "next: hermes ops set %s FIELD=VALUE ..." % args.name)
     return EXIT_OK, "\n".join(lines) + "\n", ""
+
+
+# --- check: one probe, fixed whitelist, actor `check` (OPS-8) ---------------------
+
+#: The how text every `check` observation is stored with.
+CHECK_HOW = "check %s over ssh"
+#: The probe's own deadline: one ssh call, a remote `find` already cut at 25 s.
+CHECK_TIMEOUT_S = 60
+
+
+def _verb_check(con, args, context, *, actor, now, json_mode):
+    """Probe NAME's host once and write what the whitelist showed.
+
+    The actor is always `check`: the probe is a machine reading a machine, whoever
+    typed the command. `--dry-run` still runs the probe (it is read-only) on a
+    throwaway copy of the store, so only the throwaway receives the writes.
+    """
+    name = args.name
+    context["name"] = name
+    card = store.get_card(con, name)
+    if card is None:
+        raise model.Refused(
+            "unknown_card",
+            "no card named %r; try: hermes ops show %s" % (name, name),
+            field="name",
+        )
+    if card["state"] != "running":
+        raise model.Refused(
+            "state",
+            "%s is %s; check probes a running card; try: hermes ops show %s"
+            % (name, card["state"], name),
+            field="state",
+        )
+    if not card["address"]:
+        raise model.Refused(
+            "no_address",
+            '%s has no address; try: hermes ops observe %s address=<ip>'
+            ' --how "<how you know>"' % (name, name),
+            field="address",
+        )
+
+    products = sorted({mount["product"] for mount in store.get_mounts(con, name)})
+    target = probe.target_for(card)
+    script = probe.build_script(card, products)
+    runner = sshrun.get_runner()
+    try:
+        result = runner.run(target, script, timeout=CHECK_TIMEOUT_S)
+    except sshrun.SshError as exc:
+        raise model.Refused(
+            "ssh",
+            "ssh %s: %s | try: %s" % (exc.kind, exc.message, sshrun.ssh_print(target)),
+            field="address",
+        )
+    if result.rc == 255:
+        detail = "ssh exited rc 255"
+        tail = (result.stderr or "").strip().splitlines()
+        if tail:
+            detail += ": " + tail[-1]
+        raise model.Refused(
+            "ssh", "%s | try: %s" % (detail, sshrun.ssh_print(target)), field="address",
+        )
+    if result.rc != 0:
+        raise model.Refused(
+            "probe", "probe exited rc %d on %s" % (result.rc, name), field="address",
+        )
+
+    probed = probe.parse(result.stdout, card, products)
+    how = CHECK_HOW % name
+    mark = _log_mark(con)
+    store.observe_card(con, name, probed.fields, how=how, mounts=probed.mounts,
+                       actor="check", now=now)
+    rows = _rows_since(con, name, mark)
+    return _check_result(name, rows, probed, args=args, json_mode=json_mode)
+
+
+def _check_result(name, rows, probed, *, args, json_mode):
+    """The changed-field lines, then the liveness line and one line per UNKNOWN."""
+    code, out, err = _write_result("check", name, rows, args=args, now=None,
+                                   json_mode=json_mode)
+    verdict = probed.liveness
+    if json_mode:
+        payload = json.loads(out)
+        payload["probe"] = {
+            "fields": dict(probed.fields),
+            "mounts": dict(probed.mounts),
+            "liveness": verdict["liveness"],
+            "unknown": [{"key": key, "reason": reason} for key, reason in probed.unknown],
+        }
+        return code, json.dumps(payload) + "\n", err
+
+    prefix = "(dry run) " if bool(getattr(args, "dry_run", False)) else ""
+    process = verdict["process_alive"] or DASH
+    age = verdict["newest_file_age_s"]
+    free = verdict["watch_free_gb"]
+    lines = out.splitlines()
+    lines.append(prefix + "liveness: %s (process %s, newest file %s, free %s)" % (
+        verdict["liveness"], process,
+        "%ss ago" % age if age is not None else DASH,
+        "%sGB" % free if free is not None else DASH,
+    ))
+    for key, reason in probed.unknown:
+        lines.append(prefix + "UNKNOWN  %s: %s" % (key, reason))
+    return code, "\n".join(lines) + "\n", err
 
 
 def _parse_pairs(pairs):

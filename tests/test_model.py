@@ -261,3 +261,59 @@ def test_watch_fields_nullable_and_validated():
 
 def test_kinds_include_run():
     assert model.KINDS == ("add", "set", "observe", "run")
+
+
+# --- the six probe fields (OPS-8) ---------------------------------------------------
+
+PROBE_FIELDS = ("uptime_s", "process_alive", "newest_file_age_s", "watch_free_gb",
+                "liveness", "services")
+
+
+def test_probe_fields_are_observed_nullable_and_last():
+    assert model.OBSERVED[-6:] == PROBE_FIELDS
+    for field in PROBE_FIELDS:
+        assert model.owner_of(field) == "observed", field
+        assert field in model.NULLABLE, field
+        assert model.coerce(field, None) is None, field
+        assert model.coerce(field, "") is None, field
+        model.check_owner(field, "observe")
+        with pytest.raises(model.Refused) as excinfo:
+            model.check_owner(field, "set")
+        assert excinfo.value.rule == "wrong_verb", field
+
+
+def test_process_alive_and_liveness_enums():
+    assert model.PROCESS_ALIVE == ("true", "false", "unknown")
+    assert model.LIVENESS == ("ok", "down", "unknown")
+    for field, values in (("process_alive", model.PROCESS_ALIVE),
+                          ("liveness", model.LIVENESS)):
+        for value in values:
+            assert model.coerce(field, value) == value, (field, value)
+        with pytest.raises(model.Refused) as excinfo:
+            model.coerce(field, "yes")
+        assert excinfo.value.rule == "enum"
+        assert str(excinfo.value) == "%s must be one of: %s" % (field, ", ".join(values))
+
+
+@pytest.mark.parametrize("field", ["uptime_s", "newest_file_age_s", "watch_free_gb"])
+def test_probe_seconds_and_gigabytes_are_whole_and_never_negative(field):
+    assert model.coerce(field, "0") == 0
+    assert model.coerce(field, 120) == 120
+    assert model.coerce(field, "240") == 240
+    for bad, rule in (("-1", "range"), ("1.5", "format"), ("x", "format")):
+        with pytest.raises(model.Refused) as excinfo:
+            model.coerce(field, bad)
+        assert excinfo.value.rule == rule, (field, bad)
+        assert excinfo.value.field == field
+
+
+def test_services_is_one_line_free_text():
+    assert model.coerce("services", "container:gms,unit:gms.service") == (
+        "container:gms,unit:gms.service"
+    )
+    for bad in ("a\nb", "a\rb", "a\0b"):
+        with pytest.raises(model.Refused) as excinfo:
+            model.coerce("services", bad)
+        assert excinfo.value.rule == "format"
+        assert excinfo.value.field == "services"
+        assert "one line" in str(excinfo.value)

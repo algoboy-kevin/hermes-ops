@@ -91,3 +91,36 @@ def ssh_argv(target, remote_command=None, *, tty=False) -> list:
 def ssh_print(target, remote_command=None, *, tty=False) -> str:
     """The argv as ONE copyable shell string (what `--print` prints)."""
     return shlex.join(ssh_argv(target, remote_command, tty=tty))
+
+
+# --- the runner registry ---------------------------------------------------------
+#
+# `check` asks for "the" runner; tests swap one in, and the real one is imported
+# lazily so this module keeps its promise of no process and no network (the
+# import of sshreal.py — and so spawn.py — only happens when nothing is set).
+
+_runner: Optional[SshRunner] = None
+
+
+def set_runner(runner) -> None:
+    """Make RUNNER the runner `get_runner` answers with (a test does this)."""
+    global _runner
+    _runner = runner
+
+
+def get_runner() -> SshRunner:
+    """The registered runner, else the real one, built once and cached."""
+    global _runner
+    if _runner is None:
+        try:
+            from .sshreal import RealSsh
+        except ImportError:
+            from sshreal import RealSsh  # type: ignore[no-redef]
+        _runner = RealSsh()
+    return _runner
+
+
+def reset_runner() -> None:
+    """Forget the registered runner: the next `get_runner` is the real one again."""
+    global _runner
+    _runner = None

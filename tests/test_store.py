@@ -54,7 +54,7 @@ def _table_names(con):
 
 def test_fresh_store_is_latest_version_with_all_tables(tmp_path):
     con = _store(tmp_path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION == 2
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION == 3
     assert {
         "card", "incarnation", "mount", "change_log",
         "proposal", "sync_run", "untracked", "drift",
@@ -88,7 +88,7 @@ def test_older_db_is_migrated_with_backup(tmp_path):
 
     con = store.connect(path)
     try:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 3
         assert _count(con, "card") == 1
     finally:
         con.close()
@@ -664,7 +664,7 @@ def test_v1_file_migrates_to_v2_keeping_every_row(tmp_path):
 
     con = store.connect(path)
     try:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 3
         assert {table: _count(con, table) for table in tables} == before
         for name in ("gms-recorder", "other-card"):
             card = store.get_card(con, name)
@@ -693,6 +693,55 @@ def test_migration_2_tables_have_the_documented_columns(tmp_path):
     for table, columns in expected.items():
         actual = [row[1] for row in con.execute("PRAGMA table_info(%s)" % table)]
         assert actual == columns, (table, actual)
+
+
+def test_v2_file_migrates_to_v3_with_a_bak_v2(tmp_path):
+    """OPS-8: a v2 file gains the six probe columns, keeps every row, backs up as v2."""
+    path = _db(tmp_path)
+    v2 = store.connect(path, migrations=store.MIGRATIONS[:2])
+    _add(v2)                                                    # gms-recorder
+    store.set_card(v2, "gms-recorder", {}, mounts={"gms": "82ddc55"}, now=T1)
+    store.observe_card(v2, "gms-recorder", {"state": "running", "address": "10.0.0.4"},
+                       how="aws describe", incarnation="i-1", now=T2)
+    tables = ("card", "mount", "incarnation", "change_log")
+    before = {table: _count(v2, table) for table in tables}
+    assert v2.execute("PRAGMA user_version").fetchone()[0] == 2
+    v2.close()
+
+    con = store.connect(path)
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert {table: _count(con, table) for table in tables} == before
+        card = store.get_card(con, "gms-recorder")
+        assert card["address"] == "10.0.0.4"
+        for field in ("uptime_s", "process_alive", "newest_file_age_s",
+                      "watch_free_gb", "liveness", "services"):
+            assert card[field] is None, field
+    finally:
+        con.close()
+
+    backup = path.with_name("ops.db.bak-v2")
+    assert backup.exists()
+    check = sqlite3.connect(str(backup))
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert check.execute("SELECT count(*) FROM card").fetchone()[0] == 1
+        columns = {row[1] for row in check.execute("PRAGMA table_info(card)")}
+        assert "liveness" not in columns
+    finally:
+        check.close()
+
+
+def test_migration_3_adds_the_six_probe_columns(tmp_path):
+    con = _store(tmp_path)
+    columns = [row[1] for row in con.execute("PRAGMA table_info(card)")]
+    assert columns[-6:] == [
+        "uptime_s", "process_alive", "newest_file_age_s", "watch_free_gb",
+        "liveness", "services",
+    ]
+    assert store.MIGRATIONS[2][0] == 3
+    assert store.MIGRATIONS[2][1] == "v0.2.0: liveness, uptime and services"
+    assert store.LATEST_VERSION == 3
 
 
 # --- the new declared fields flow through the v0.1.0 write verbs -------------
