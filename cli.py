@@ -3,9 +3,9 @@
 Every fact, field rule and number comes from `store`, `model`, `cost`, `views` and
 `syncer`; this module only parses argv, opens the store (a throwaway copy under
 `--dry-run`), formats the text lines or the ONE JSON object and maps a refusal to
-exit 1. `sync` is the one verb that reads clouds, and it does so only through the
-registered providers behind `syncer`: cli.py itself never spawns a process, opens
-a socket or talks to a provider CLI. The remaining nine verbs of S4 are loud
+exit 1. `sync` reads clouds, and `start`/`stop` do the same through `lifecycle`,
+only through the registered providers: cli.py itself never spawns a process, opens
+a socket or talks to a provider CLI. The remaining eight verbs of S4 are loud
 stubs that say so and exit 2.
 """
 
@@ -22,11 +22,14 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import cost, model, plan, store, syncer, views
+    from . import cloud, cost, lifecycle, model, plan, providers, store, syncer, views
 except ImportError:
+    import cloud  # type: ignore[no-redef]
     import cost  # type: ignore[no-redef]
+    import lifecycle  # type: ignore[no-redef]
     import model  # type: ignore[no-redef]
     import plan  # type: ignore[no-redef]
+    import providers  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
     import syncer  # type: ignore[no-redef]
     import views  # type: ignore[no-redef]
@@ -39,13 +42,14 @@ EXIT_USAGE = 2
 NOT_IMPLEMENTED_EXIT = EXIT_USAGE
 
 STUB_VERBS = (
-    "check", "ssh", "run", "tunnel", "start", "stop", "destroy", "create",
-    "deploy", "fetch",
+    "check", "ssh", "run", "tunnel", "destroy", "create", "deploy", "fetch",
 )
+#: OPS-10: start and stop act on the provider interface, guarded by a plan id.
+LIFECYCLE_VERBS = ("start", "stop")
 CLOUD_VERBS = ("sync",)
 WRITE_VERBS = ("add", "set", "observe", "adopt")
 READ_VERBS = ("show", "list", "log", "lint")
-VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS
+VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS
 
 STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.2.0 (planned: v0.3.0 or later)"
 
@@ -65,9 +69,12 @@ USAGE_LINES = (
     "  sync [--account A] [--region R] [--provider aws|digitalocean] [--max-age 5m]",
     "      [--apply ID] [--json]",
     "  adopt PROVIDER_ID NAME [--note T] [--dry-run] [--actor A] [--json]",
-    "  check ssh run tunnel start stop destroy create deploy fetch   (not implemented yet)",
+    "  start NAME [--yes] [--plan ID] [--actor A] [--json]",
+    "  stop NAME [--yes] [--plan ID] [--actor A] [--json]",
+    "  check ssh run tunnel destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
+    "start and stop without --yes store a plan and print it (--yes --plan ID acts);",
     "read verbs and sync take --json.",
 )
 USAGE = "\n".join(USAGE_LINES) + "\n"
@@ -189,6 +196,19 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
     p_sync.add_argument("--json", dest="json_out", action="store_true", default=False,
                         help="Print one JSON object")
 
+    for verb in LIFECYCLE_VERBS:
+        p_life = subs.add_parser(verb, help="%s a card through its provider, guarded by a plan"
+                                 % verb.capitalize())
+        p_life.add_argument("name", help="Card name")
+        p_life.add_argument("--yes", dest="yes", action="store_true", default=False,
+                            help="Act on the plan id instead of printing one")
+        p_life.add_argument("--plan", dest="plan_id", default=None, metavar="ID",
+                            help="The plan id a dry run printed (needs --yes)")
+        p_life.add_argument("--actor", default=None,
+                            help="Who is asking (default: HERMES_OPS_ACTOR, else tty owner/agent)")
+        p_life.add_argument("--json", dest="json_out", action="store_true", default=False,
+                            help="Print one JSON object")
+
     for verb in STUB_VERBS:
         p_stub = subs.add_parser(verb, help="NOT IMPLEMENTED in v0.2.0")
         p_stub.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -264,9 +284,12 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
-    if action in WRITE_VERBS or action in CLOUD_VERBS:
-        con, cleanup = _open_write_store(db, dry_run=False if action in CLOUD_VERBS
-                                         else bool(getattr(args, "dry_run", False)))
+    if action in WRITE_VERBS or action in CLOUD_VERBS or action in LIFECYCLE_VERBS:
+        # sync and start/stop always open the real store: a dry run must persist
+        # its proposal, or the plan id it prints could never be applied.
+        dry_run = False if action in CLOUD_VERBS or action in LIFECYCLE_VERBS \
+            else bool(getattr(args, "dry_run", False))
+        con, cleanup = _open_write_store(db, dry_run=dry_run)
         try:
             handler = {
                 "add": _verb_add,
@@ -274,6 +297,8 @@ def _run_verb(args, action, context, *, db, now, actor, json_mode):
                 "observe": _verb_observe,
                 "adopt": _verb_adopt,
                 "sync": _verb_sync,
+                "start": _verb_start,
+                "stop": _verb_stop,
             }[action]
             if action in CLOUD_VERBS:
                 return handler(con, args, context, now=now, json_mode=json_mode)
@@ -759,6 +784,235 @@ def _proposal_text(proposal_id, stored, body) -> str:
     lines.append("apply: hermes ops sync --apply %s  (valid until %s)"
                  % (proposal_id, stored["expires_at"]))
     return "\n".join(lines) + "\n"
+
+
+# --- lifecycle: start and stop, guarded by a plan id (OPS-10) ---------------------
+#
+# A dry run re-reads the live state, prints the plan and stores it as a proposal;
+# `--yes --plan ID` acts only on an unexpired plan of the same verb and card whose
+# fresh live read still matches. Every refusal below writes nothing.
+
+def _verb_start(con, args, context, *, actor, now, json_mode):
+    return _verb_lifecycle(con, "start", args, context, actor=actor, now=now,
+                           json_mode=json_mode)
+
+
+def _verb_stop(con, args, context, *, actor, now, json_mode):
+    return _verb_lifecycle(con, "stop", args, context, actor=actor, now=now,
+                           json_mode=json_mode)
+
+
+def _verb_lifecycle(con, verb, args, context, *, actor, now, json_mode):
+    name = args.name
+    context["name"] = name
+    plan_id = getattr(args, "plan_id", None)
+    yes = bool(getattr(args, "yes", False))
+    if yes and not plan_id:
+        raise model.Refused(
+            "plan_required", "--yes needs --plan ID; try: hermes ops %s %s" % (verb, name),
+            field="plan",
+        )
+    if plan_id and not yes:
+        raise model.Refused(
+            "usage", "--plan needs --yes; drop --plan to get a plan", field="plan",
+        )
+
+    card = _lifecycle_card(con, verb, name)
+    provider_id = _open_provider_id(con, name)
+
+    if plan_id:
+        proposal = store.get_proposal(con, plan_id)
+        if proposal is None:
+            raise model.Refused(
+                "unknown_proposal", "no proposal %r; run the dry run again" % (plan_id,),
+                field="proposal",
+            )
+        body = lifecycle.check_plan(proposal, verb, name, now=now)
+
+    kind, impl = _provider_for(card)
+    live = _live_instance(kind, impl, card, provider_id)
+    _require_no_drift(card, live)
+
+    if not plan_id:
+        return _lifecycle_plan(con, verb, name, card, kind, live, now=now,
+                               json_mode=json_mode)
+
+    _require_unchanged(body, card, live, plan_id, verb, name)
+    _call_provider(impl, verb, card, provider_id)
+    store.mark_proposal_applied(con, plan_id, now=now)
+    return _lifecycle_confirm(con, verb, plan_id, card, impl, provider_id, now=now,
+                              actor=actor, json_mode=json_mode)
+
+
+def _lifecycle_card(con, verb, name):
+    """The card exists and its state is the one the verb leaves behind."""
+    card = store.get_card(con, name)
+    if card is None:
+        raise model.Refused("unknown_card", "no card named %r" % (name,), field="name")
+    required = lifecycle.REQUIRED_STATE[verb]
+    if card["state"] != required:
+        raise model.Refused(
+            "state",
+            "%s is %s; %s needs %s; try: hermes ops show %s"
+            % (name, card["state"], verb, required, name),
+            field="state",
+        )
+    return card
+
+
+def _open_provider_id(con, name):
+    """The provider id of the card's open incarnation, or a refusal naming how to get one."""
+    for row in store.get_incarnations(con, name):
+        if row["ended_at"] is None:
+            return row["provider_id"]
+    raise model.Refused(
+        "no_instance",
+        "%s has no instance id; try: hermes ops adopt ID %s"
+        " or hermes ops observe %s ... --incarnation ID" % (name, name, name),
+        field="incarnation",
+    )
+
+
+def _provider_for(card):
+    """The registered implementation of the card's provider kind (real one if none)."""
+    kind = providers.provider_kind_for(card["type"])
+    cloud.ensure_registered(kind)
+    try:
+        return kind, providers.get(kind)
+    except providers.ProviderError as exc:
+        raise model.Refused("provider", _unknown_text(exc), field="provider")
+
+
+def _unknown_text(exc):
+    text = "UNKNOWN %s: %s" % (exc.call, exc.message)
+    return text + " (denied)" if exc.denied else text
+
+
+def _live_instance(kind, impl, card, provider_id):
+    """One describe: the only provider read a dry run makes (OPS-24: not built yet)."""
+    try:
+        live = impl.describe(card["account"], card["region"], provider_id)
+    except NotImplementedError:
+        raise model.Refused(
+            "provider", "the real %s provider cannot describe yet (OPS-24)" % (kind,),
+            field="provider",
+        )
+    except providers.ProviderError as exc:
+        raise model.Refused("provider", _unknown_text(exc), field="provider")
+    if live is None:
+        raise model.Refused(
+            "not_found",
+            "provider id %s is not in %s/%s; try: hermes ops sync"
+            % (provider_id, card["account"], card["region"]),
+            field="provider",
+        )
+    return live
+
+
+def _require_no_drift(card, live):
+    """A live read that contradicts the card, or is in flux, is drift: never auto-resolved."""
+    if live.state != card["state"] or live.state in ("transitioning", "destroyed"):
+        raise model.Refused(
+            "drift",
+            "%s is recorded %s but the provider reports %s; try: hermes ops sync"
+            % (card["name"], card["state"], live.state),
+            field="state",
+        )
+
+
+def _lifecycle_plan(con, verb, name, card, kind, live, *, now, json_mode):
+    """Store the plan of a dry run and print it; nothing else is written."""
+    body = lifecycle.build_plan_body(
+        verb=verb, card=card, provider=kind, instance=live,
+        registry_state=card["state"], mounts=store.get_mounts(con, name),
+    )
+    plan_id = plan.plan_id(verb, name, provider_id=live.provider_id, state=live.state,
+                           created_at=now)
+    stored = store.put_proposal(con, verb, body, proposal_id=plan_id, now=now)
+    if json_mode:
+        payload = {"ok": True, "exit": EXIT_OK, "dry_run": True,
+                   "plan": _plan_payload(plan_id, verb, stored)}
+        return EXIT_OK, json.dumps(payload) + "\n", ""
+    return EXIT_OK, _plan_text(verb, name, plan_id, stored), ""
+
+
+def _plan_payload(plan_id, verb, stored) -> dict:
+    payload = {"id": plan_id, "verb": verb, "expires_at": stored["expires_at"]}
+    payload.update(stored["body"])
+    return payload
+
+
+def _plan_text(verb, name, plan_id, stored) -> str:
+    body = stored["body"]
+    lines = [
+        "%s %s: plan %s  (valid until %s)" % (verb, name, plan_id, stored["expires_at"]),
+        "target  %s %s/%s %s %s" % (
+            body["provider"], body["account"], body["region"], body["provider_id"],
+            _value_text(body["name"]),
+        ),
+        "state  %s" % body["live_state"],
+        "billing  %s" % body["billing"],
+    ]
+    for mount in body["mounts"]:
+        lines.append("mount  %s  %s  %s" % (
+            mount["product"], _value_text(mount["build_tag"]), mount["source"],
+        ))
+    lines.append("apply: hermes ops %s %s --yes --plan %s" % (verb, name, plan_id))
+    return "\n".join(lines) + "\n"
+
+
+def _require_unchanged(body, card, live, plan_id, verb, name):
+    """The fresh read must still be the instance the plan was taken against."""
+    if (live.provider_id != body.get("provider_id")
+            or live.state != body.get("live_state")
+            or card["state"] != body.get("registry_state")):
+        raise model.Refused(
+            "changed",
+            "the instance changed since plan %s; try: hermes ops %s %s"
+            % (plan_id, verb, name),
+            field="plan",
+        )
+
+
+def _call_provider(impl, verb, card, provider_id):
+    """The one write call of the verb; a failure refuses and leaves the plan unused."""
+    call = impl.stop if verb == "stop" else impl.start
+    try:
+        call(card["account"], card["region"], provider_id)
+    except providers.ProviderError as exc:
+        raise model.Refused("provider", _unknown_text(exc), field="provider")
+
+
+def _lifecycle_confirm(con, verb, plan_id, card, impl, provider_id, *, now, actor,
+                       json_mode):
+    """Read the instance back to the target state, record it, and print the result."""
+    target = lifecycle.TARGET_STATE[verb]
+    live, reached = lifecycle.wait_for(impl, card, provider_id, target)
+    if not reached:
+        state = live.state if live is not None else card["state"]
+        raise model.Refused(
+            "unconfirmed",
+            "%s is still %s after %d reads; plan %s was used; try: hermes ops sync"
+            % (card["name"], state, lifecycle.READS, plan_id),
+            field="state",
+        )
+    address = None
+    fields = {"state": target}
+    if verb == "start" and live.address is not None:
+        address = live.address
+        fields["address"] = address
+    store.observe_card(con, card["name"], fields, how="%s %s" % (verb, plan_id),
+                       actor=actor, now=now)
+    if json_mode:
+        payload = {
+            "ok": True, "exit": EXIT_OK, "dry_run": False, "card": card["name"],
+            "verb": verb, "state": target, "address": address, "plan": plan_id,
+        }
+        return EXIT_OK, json.dumps(payload) + "\n", ""
+    lines = ["%s %s: %s" % (verb, card["name"], target)]
+    if address is not None:
+        lines.append("address  %s" % address)
+    return EXIT_OK, "\n".join(lines) + "\n", ""
 
 
 # --- read verbs ------------------------------------------------------------------
