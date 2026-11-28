@@ -13,14 +13,16 @@ from typing import Optional
 
 TYPES = ("ec2", "droplet")
 KEEP = ("keep", "throwaway")
+ALLOW_RUN = ("yes", "no")
 STATES = ("drafted", "running", "stopped", "destroyed")
 RATE_SOURCES = ("api", "catalog", "manual")
 MOUNT_SOURCES = ("observed", "declared")
-KINDS = ("add", "set", "observe")
+KINDS = ("add", "set", "observe", "run")
 
 DECLARED = (
     "type", "account", "region", "purpose", "notes", "keep", "key_pointer",
     "login_user", "ssh_port", "route", "running_rate", "stopped_rate", "rate_source",
+    "watch_process", "watch_path", "allow_run",
 )
 OBSERVED = (
     "state", "address", "size_slug", "cpu_count", "ram_mb", "storage_gb",
@@ -38,12 +40,15 @@ LEGAL_MOVES = {
 NULLABLE = (
     "purpose", "notes", "key_pointer", "login_user", "route", "running_rate",
     "stopped_rate", "rate_source", "address", "size_slug", "cpu_count", "ram_mb",
-    "storage_gb", "disk_used_gb", "launched_at",
+    "storage_gb", "disk_used_gb", "launched_at", "watch_process", "watch_path",
 )
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
 _LAUNCHED_AT_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-_ENUMS = {"type": TYPES, "keep": KEEP, "rate_source": RATE_SOURCES, "state": STATES}
+_ENUMS = {
+    "type": TYPES, "keep": KEEP, "rate_source": RATE_SOURCES, "state": STATES,
+    "allow_run": ALLOW_RUN,
+}
 _PATH_PREFIXES = ("/", "~", "./")
 
 
@@ -156,6 +161,20 @@ def coerce(field, raw):
                 field=field,
             )
         return str(value)
+    if field == "watch_process":
+        text = str(value)
+        if "\n" in text or "\r" in text or "\0" in text:
+            raise Refused("format", "watch_process must be one line: %r" % (raw,), field=field)
+        return text
+    if field == "watch_path":
+        text = str(value)
+        if not text.startswith(("/", "~")):
+            raise Refused(
+                "format",
+                "watch_path must be an absolute path on the host (/... or ~/...): %r" % (raw,),
+                field=field,
+            )
+        return text
     return str(value)
 
 

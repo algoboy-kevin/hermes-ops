@@ -2,6 +2,7 @@
   "card": {
     "account": "prod",
     "address": null,
+    "allow_run": "yes",
     "cpu_count": null,
     "created_at": "2026-11-26T10:00:00Z",
     "disk_used_gb": null,
@@ -33,11 +34,14 @@
     "stopped_rate": null,
     "storage_gb": null,
     "type": "ec2",
-    "updated_at": "2026-11-26T10:00:00Z"
+    "updated_at": "2026-11-26T10:00:00Z",
+    "watch_path": null,
+    "watch_process": null
   },
   "classes": {
     "account": "declared",
     "address": "observed",
+    "allow_run": "declared",
     "cpu_count": "observed",
     "disk_used_gb": "observed",
     "keep": "declared",
@@ -56,7 +60,9 @@
     "state": "observed",
     "stopped_rate": "declared",
     "storage_gb": "observed",
-    "type": "declared"
+    "type": "declared",
+    "watch_path": "declared",
+    "watch_process": "declared"
   },
   "command": "hermes ops set draft-box FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
   "incarnations": [],

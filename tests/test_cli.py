@@ -502,7 +502,7 @@ def test_stub_verbs_are_loud_and_inert(tmp_path, monkeypatch):
         rc, out, err = _run([verb, "extra-argument"], path)
         assert rc == 2, verb
         assert out == "", verb
-        assert "NOT IMPLEMENTED in v0.1.0" in err, verb
+        assert "NOT IMPLEMENTED in v0.2.0" in err, verb
         assert err.startswith("hermes ops %s: " % verb), err
 
 
@@ -654,3 +654,70 @@ def test_show_prints_only_the_latest_ten_log_rows(tmp_path):
     total = int(block.splitlines()[0].split(")")[0])
     assert total == len(store.get_log(store.connect(db), "log-box", limit=1000)) and total > 10
     assert len([l for l in block.splitlines()[1:] if l.strip()]) == 10
+
+
+# --- v0.2.0 stubs and the new declared fields (OPS-20) ---------------------------
+
+def test_new_stub_verbs_are_registered(tmp_path, monkeypatch):
+    path = tmp_path / "ops.db"
+    for verb in ("adopt", "deploy", "fetch"):
+        assert verb in cli.STUB_VERBS, verb
+    assert cli.STUB_VERBS[-3:] == ("create", "deploy", "fetch")
+
+    def bomb(*args, **kwargs):
+        raise AssertionError("a stub verb must not open the store, a process or a socket")
+
+    monkeypatch.setattr(store, "connect", bomb)
+    monkeypatch.setattr(subprocess, "run", bomb)
+    monkeypatch.setattr(subprocess, "Popen", bomb)
+    monkeypatch.setattr(socket, "socket", bomb)
+
+    for verb in ("adopt", "deploy", "fetch"):
+        rc, out, err = _run([verb, "extra-argument"], path)
+        assert rc == 2, verb
+        assert out == "", verb
+        assert err.startswith("hermes ops %s: " % verb), err
+        assert "NOT IMPLEMENTED in v0.2.0" in err, verb
+
+
+def test_add_accepts_the_watch_flags(tmp_path):
+    path = tmp_path / "ops.db"
+    rc, out, err = _run([
+        "add", "watch-box", "--type", "ec2", "--account", "a", "--region", "r",
+        "--watch-process", "python3 -m x", "--watch-path", "/data", "--allow-run", "no",
+        "--json",
+    ], path)
+    assert rc == 0, err
+
+    rc, out, err = _run(["show", "watch-box", "--json"], path)
+    assert (rc, err) == (0, "")
+    card = json.loads(out)["card"]
+    assert (card["watch_process"], card["watch_path"], card["allow_run"]) == (
+        "python3 -m x", "/data", "no",
+    )
+
+    rc, out, err = _run(["log", "watch-box", "--json"], path)
+    assert (rc, err) == (0, "")
+    rows = json.loads(out)["log"]
+    assert len(rows) == 6
+    assert {row["field"] for row in rows} == {
+        "type", "account", "region", "watch_process", "watch_path", "allow_run",
+    }
+    watch_rows = [
+        row for row in rows if row["field"] in ("watch_process", "watch_path", "allow_run")
+    ]
+    assert len(watch_rows) == 3
+    assert all(row["kind"] == "add" for row in watch_rows)
+
+
+def test_show_lists_the_new_fields(tmp_path):
+    path = tmp_path / "ops.db"
+    assert _add(path)[0] == 0
+    rc, out, err = _run(["show", "gms-recorder"], path)
+    assert (rc, err) == (0, "")
+
+    expected = {"watch_process": "-", "watch_path": "-", "allow_run": "yes"}
+    for field, value in expected.items():
+        lines = [line.strip() for line in out.splitlines()
+                 if line.strip().startswith(field + " (")]
+        assert lines == ["%s (declared): %s" % (field, value)], (field, lines)

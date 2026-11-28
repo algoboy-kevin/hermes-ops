@@ -208,3 +208,56 @@ def test_key_pointer_finding_never_reads_the_file(tmp_path, monkeypatch):
         exists=os.path.exists,
         mode=lambda path: os.stat(path).st_mode & 0o777,
     ) is None
+
+
+# --- v0.2.0 declared fields (OPS-20) -----------------------------------------
+
+def test_new_fields_are_declared_in_order():
+    assert model.DECLARED[-3:] == ("watch_process", "watch_path", "allow_run")
+    for field in ("watch_process", "watch_path", "allow_run"):
+        assert model.owner_of(field) == "declared"
+
+
+def test_allow_run_enum_and_nullability():
+    assert model.ALLOW_RUN == ("yes", "no")
+    assert model.coerce("allow_run", "yes") == "yes"
+    assert model.coerce("allow_run", "no") == "no"
+    assert "allow_run" not in model.NULLABLE
+
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("allow_run", "maybe")
+    assert excinfo.value.rule == "enum"
+    assert str(excinfo.value) == "allow_run must be one of: yes, no"
+    assert excinfo.value.field == "allow_run"
+
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("allow_run", "")
+    assert excinfo.value.rule == "missing"
+    assert excinfo.value.field == "allow_run"
+
+
+def test_watch_fields_nullable_and_validated():
+    for field in ("watch_process", "watch_path"):
+        assert field in model.NULLABLE
+        assert model.coerce(field, None) is None
+        assert model.coerce(field, "") is None
+
+    assert model.coerce("watch_path", "/data/out") == "/data/out"
+    assert model.coerce("watch_path", "~/data") == "~/data"
+    with pytest.raises(model.Refused) as excinfo:
+        model.coerce("watch_path", "relative/dir")
+    assert excinfo.value.rule == "format"
+    assert excinfo.value.field == "watch_path"
+    assert "absolute" in str(excinfo.value)
+
+    assert model.coerce("watch_process", "python3 -m collector") == "python3 -m collector"
+    for bad in ("a\nb", "a\rb", "a\0b"):
+        with pytest.raises(model.Refused) as excinfo:
+            model.coerce("watch_process", bad)
+        assert excinfo.value.rule == "format"
+        assert excinfo.value.field == "watch_process"
+        assert "one line" in str(excinfo.value)
+
+
+def test_kinds_include_run():
+    assert model.KINDS == ("add", "set", "observe", "run")

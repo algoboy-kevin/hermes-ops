@@ -8,6 +8,7 @@ constraints on enumerations: the model owns those values.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -16,9 +17,10 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 try:
-    from . import model
+    from . import model, plan
 except ImportError:
     import model  # type: ignore[no-redef]
+    import plan  # type: ignore[no-redef]
 
 
 def hermes_home() -> Path:
@@ -70,8 +72,44 @@ def _migration_1(con: sqlite3.Connection) -> None:
         con.execute(statement)
 
 
+#: The only kinds a stored proposal may have (S3 sections 3 and 6).
+PROPOSAL_KINDS = ("sync", "start", "stop")
+
+
+def _migration_2(con: sqlite3.Connection) -> None:
+    """v0.2.0: the watch/allow_run card fields and the four sync tables.
+
+    `ALTER TABLE` with a NOT NULL column needs a default for the rows a v1 file
+    already holds; executescript would COMMIT, so every statement runs on its own.
+    """
+    con.execute("ALTER TABLE card ADD COLUMN watch_process TEXT")
+    con.execute("ALTER TABLE card ADD COLUMN watch_path TEXT")
+    con.execute("ALTER TABLE card ADD COLUMN allow_run TEXT NOT NULL DEFAULT 'yes'")
+    con.execute(
+        "CREATE TABLE proposal (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL,"
+        " created_at TEXT NOT NULL, expires_at TEXT NOT NULL, applied_at TEXT)"
+    )
+    con.execute(
+        "CREATE TABLE sync_run (account TEXT NOT NULL, region TEXT NOT NULL, at TEXT NOT NULL,"
+        " proposal_id TEXT, calls INTEGER NOT NULL DEFAULT 0,"
+        " denied INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (account, region))"
+    )
+    con.execute(
+        "CREATE TABLE untracked (provider_id TEXT NOT NULL, provider TEXT NOT NULL,"
+        " account TEXT NOT NULL, region TEXT NOT NULL, size TEXT, state TEXT NOT NULL,"
+        " dollars_per_day REAL, seen_at TEXT NOT NULL, PRIMARY KEY (provider, provider_id))"
+    )
+    con.execute(
+        "CREATE TABLE drift (card TEXT NOT NULL REFERENCES card(name), field TEXT NOT NULL,"
+        " cloud_value TEXT, card_value TEXT, seen_at TEXT NOT NULL,"
+        " PRIMARY KEY (card, field))"
+    )
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "baseline: card, incarnation, mount, change_log, index", _migration_1),
+    (2, "v0.2.0: watch fields, allow_run, proposal, sync_run, untracked, drift",
+     _migration_2),
 ]
 
 LATEST_VERSION = max(version for version, _description, _apply in MIGRATIONS)
@@ -467,3 +505,218 @@ def count_log(con: sqlite3.Connection, name=None) -> int:
     return con.execute(
         "SELECT count(*) FROM change_log WHERE card = ?", (name,)
     ).fetchone()[0]
+
+
+# --- v0.2.0: proposals, sync runs, untracked, drift, the run log (OPS-20) ------
+#
+# Every write here follows the same order as the v0.1.0 verbs: validate what needs
+# no db first, then BEGIN IMMEDIATE as the first statement, all reads and writes
+# inside the try, COMMIT last, and a rollback on any exception.
+
+PROPOSAL_COLUMNS = "id, kind, body, created_at, expires_at, applied_at"
+UNTRACKED_REQUIRED = ("provider_id", "provider", "state")
+
+
+def put_proposal(con: sqlite3.Connection, kind, body, *, proposal_id, now=None) -> dict:
+    """Store one proposal; a second put of the same id refreshes it, never `applied_at`."""
+    stamp = now or now_utc()
+    if kind not in PROPOSAL_KINDS:
+        raise model.Refused(
+            "enum",
+            "proposal kind must be one of: %s" % ", ".join(PROPOSAL_KINDS),
+            field="kind",
+        )
+    text = plan.canonical_json(body)
+    expires = plan.expires_at(stamp)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute(
+            "INSERT INTO proposal (id, kind, body, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, body = excluded.body,"
+            " created_at = excluded.created_at, expires_at = excluded.expires_at",
+            (proposal_id, kind, text, stamp, expires),
+        )
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return get_proposal(con, proposal_id)
+
+
+def get_proposal(con: sqlite3.Connection, proposal_id) -> Optional[dict]:
+    """One proposal as a dict with `body` decoded, or None when the id is unknown."""
+    row = con.execute(
+        "SELECT %s FROM proposal WHERE id = ?" % PROPOSAL_COLUMNS, (proposal_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    proposal = dict(row)
+    proposal["body"] = json.loads(proposal["body"])
+    return proposal
+
+
+def mark_proposal_applied(con: sqlite3.Connection, proposal_id, *, now=None) -> dict:
+    """Stamp `applied_at` once: unknown, already applied and expired ids are refused."""
+    stamp = now or now_utc()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        proposal = get_proposal(con, proposal_id)
+        if proposal is None:
+            raise model.Refused(
+                "unknown_proposal",
+                "no proposal %r; run the dry run again" % (proposal_id,),
+                field="proposal",
+            )
+        if proposal["applied_at"] is not None:
+            raise model.Refused(
+                "applied",
+                "proposal %s was already applied at %s" % (proposal_id, proposal["applied_at"]),
+                field="proposal",
+            )
+        if plan.is_expired(proposal["expires_at"], stamp):
+            raise model.Refused(
+                "expired",
+                "proposal %s expired at %s; read a fresh one"
+                % (proposal_id, proposal["expires_at"]),
+                field="proposal",
+            )
+        con.execute("UPDATE proposal SET applied_at = ? WHERE id = ?", (stamp, proposal_id))
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return get_proposal(con, proposal_id)
+
+
+def put_sync_run(con: sqlite3.Connection, account, region, *, proposal_id, calls, denied,
+                 now=None) -> None:
+    """Record the latest sync of one account/region scope (one row per scope)."""
+    stamp = now or now_utc()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute(
+            "INSERT INTO sync_run (account, region, at, proposal_id, calls, denied)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(account, region) DO UPDATE SET at = excluded.at,"
+            " proposal_id = excluded.proposal_id, calls = excluded.calls,"
+            " denied = excluded.denied",
+            (account, region, stamp, proposal_id, calls, denied),
+        )
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+
+
+def get_sync_runs(con: sqlite3.Connection) -> list:
+    return [
+        dict(row) for row in con.execute(
+            "SELECT account, region, at, proposal_id, calls, denied FROM sync_run"
+            " ORDER BY account, region"
+        )
+    ]
+
+
+def replace_untracked(con: sqlite3.Connection, account, region, rows, *, now=None) -> int:
+    """Replace the untracked list of one scope; returns how many rows were written."""
+    stamp = now or now_utc()
+    values = []
+    for row in rows:
+        for key in UNTRACKED_REQUIRED:
+            if not row.get(key):
+                raise model.Refused("missing", "%s is required" % key, field=key)
+        values.append((
+            row["provider_id"], row["provider"], account, region, row.get("size"),
+            row["state"], row.get("dollars_per_day"), stamp,
+        ))
+
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute(
+            "DELETE FROM untracked WHERE account = ? AND region = ?", (account, region)
+        )
+        for value in values:
+            con.execute(
+                "INSERT INTO untracked (provider_id, provider, account, region, size, state,"
+                " dollars_per_day, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                value,
+            )
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return len(values)
+
+
+def list_untracked(con: sqlite3.Connection) -> list:
+    return [
+        dict(row) for row in con.execute(
+            "SELECT provider_id, provider, account, region, size, state, dollars_per_day,"
+            " seen_at FROM untracked ORDER BY provider, account, region, provider_id"
+        )
+    ]
+
+
+def replace_drift(con: sqlite3.Connection, account, region, rows, *, now=None) -> int:
+    """Replace the open drift of one scope; a card outside the scope is refused."""
+    stamp = now or now_utc()
+    written = 0
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute(
+            "DELETE FROM drift WHERE card IN"
+            " (SELECT name FROM card WHERE account = ? AND region = ?)",
+            (account, region),
+        )
+        for row in rows:
+            card = row.get("card")
+            known = con.execute(
+                "SELECT 1 FROM card WHERE name = ? AND account = ? AND region = ?",
+                (card, account, region),
+            ).fetchone()
+            if known is None:
+                raise model.Refused(
+                    "unknown_card",
+                    "no card named %r in %s/%s" % (card, account, region),
+                    field="card",
+                )
+            con.execute(
+                "INSERT INTO drift (card, field, cloud_value, card_value, seen_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (card, row.get("field"), _text(row.get("cloud_value")),
+                 _text(row.get("card_value")), stamp),
+            )
+            written += 1
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return written
+
+
+def list_drift(con: sqlite3.Connection) -> list:
+    return [
+        dict(row) for row in con.execute(
+            "SELECT card, field, cloud_value, card_value, seen_at FROM drift"
+            " ORDER BY card, field"
+        )
+    ]
+
+
+def log_run(con: sqlite3.Connection, name, command, *, actor="agent", now=None) -> int:
+    """Append one kind="run" row with the command exactly as given; returns its id."""
+    stamp = now or now_utc()
+    if command is None or not str(command).strip():
+        raise model.Refused("missing", "run needs the command text", field="command")
+    text = command if isinstance(command, str) else str(command)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        _require_card(con, name)
+        _append_log(con, stamp, name, "run", None, text, "run", actor, None)
+        row_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+        con.execute("COMMIT")
+    except BaseException:
+        _rollback(con)
+        raise
+    return row_id

@@ -52,10 +52,13 @@ def _table_names(con):
 
 # --- migrations --------------------------------------------------------------
 
-def test_fresh_store_is_latest_version_with_four_tables(tmp_path):
+def test_fresh_store_is_latest_version_with_all_tables(tmp_path):
     con = _store(tmp_path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION == 1
-    assert {"card", "incarnation", "mount", "change_log"} <= _table_names(con)
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.LATEST_VERSION == 2
+    assert {
+        "card", "incarnation", "mount", "change_log",
+        "proposal", "sync_run", "untracked", "drift",
+    } <= _table_names(con)
     assert list(tmp_path.glob("*.bak*")) == []
 
 
@@ -79,17 +82,14 @@ def test_db_path_under_hermes_home(tmp_path, monkeypatch):
 
 def test_older_db_is_migrated_with_backup(tmp_path):
     path = _db(tmp_path)
-    con = store.connect(path)
+    con = store.connect(path, migrations=store.MIGRATIONS[:1])
     _add(con)
     con.close()
 
-    v2 = [(2, "test: add column x", lambda c: c.execute("ALTER TABLE card ADD COLUMN x TEXT"))]
-    con = store.connect(path, migrations=store.MIGRATIONS + v2)
+    con = store.connect(path)
     try:
         assert con.execute("PRAGMA user_version").fetchone()[0] == 2
         assert _count(con, "card") == 1
-        columns = {row[1] for row in con.execute("PRAGMA table_info(card)")}
-        assert "x" in columns
     finally:
         con.close()
 
@@ -105,7 +105,7 @@ def test_older_db_is_migrated_with_backup(tmp_path):
 
 def test_failed_migration_rolls_back(tmp_path):
     path = _db(tmp_path)
-    con = store.connect(path)
+    con = store.connect(path, migrations=store.MIGRATIONS[:1])
     _add(con)
     con.close()
 
@@ -114,7 +114,7 @@ def test_failed_migration_rolls_back(tmp_path):
         raise RuntimeError("migration exploded")
 
     with pytest.raises(RuntimeError):
-        store.connect(path, migrations=store.MIGRATIONS + [(2, "test: boom", boom)])
+        store.connect(path, migrations=store.MIGRATIONS[:1] + [(2, "test: boom", boom)])
 
     check = sqlite3.connect(str(path))
     try:
@@ -637,3 +637,350 @@ def test_count_log(tmp_path):
     store.set_card(con, "gms-recorder", {"purpose": "changed"}, now=T1)
     assert store.count_log(con, "gms-recorder") == 5
     assert store.count_log(con) == 9
+
+
+# --- schema v2: migration 2 (OPS-20) -----------------------------------------
+
+EARLY = "2026-11-27T10:10:00Z"
+EXPIRY = "2026-11-27T10:15:00Z"
+
+
+def _v1_store(tmp_path, name="ops.db"):
+    """A schema-v1 file: migration 1 only, none of migration 2."""
+    return store.connect(_db(tmp_path, name), migrations=store.MIGRATIONS[:1])
+
+
+def test_v1_file_migrates_to_v2_keeping_every_row(tmp_path):
+    path = _db(tmp_path)
+    v1 = _v1_store(tmp_path)
+    _add(v1)                                                    # gms-recorder
+    store.set_card(v1, "gms-recorder", {}, mounts={"gms": "82ddc55"}, now=T1)
+    _add(v1, "other-card")
+    store.observe_card(v1, "other-card", {"state": "running"}, how="aws describe",
+                       incarnation="i-1", now=T2)
+    tables = ("card", "mount", "incarnation", "change_log")
+    before = {table: _count(v1, table) for table in tables}
+    v1.close()
+
+    con = store.connect(path)
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert {table: _count(con, table) for table in tables} == before
+        for name in ("gms-recorder", "other-card"):
+            card = store.get_card(con, name)
+            assert card["allow_run"] == "yes"
+            assert card["watch_process"] is None
+            assert card["watch_path"] is None
+    finally:
+        con.close()
+
+    check = sqlite3.connect(str(path.with_name("ops.db.bak-v1")))
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 1
+    finally:
+        check.close()
+
+
+def test_migration_2_tables_have_the_documented_columns(tmp_path):
+    con = _store(tmp_path)
+    expected = {
+        "proposal": ["id", "kind", "body", "created_at", "expires_at", "applied_at"],
+        "sync_run": ["account", "region", "at", "proposal_id", "calls", "denied"],
+        "untracked": ["provider_id", "provider", "account", "region", "size", "state",
+                      "dollars_per_day", "seen_at"],
+        "drift": ["card", "field", "cloud_value", "card_value", "seen_at"],
+    }
+    for table, columns in expected.items():
+        actual = [row[1] for row in con.execute("PRAGMA table_info(%s)" % table)]
+        assert actual == columns, (table, actual)
+
+
+# --- the new declared fields flow through the v0.1.0 write verbs -------------
+
+def test_new_declared_fields_flow_through_add_set_log(tmp_path):
+    con = _store(tmp_path)
+    store.add_card(con, "watch-card", dict(
+        BASE, watch_process="python3 -m collector", watch_path="/data/out", allow_run="no",
+    ), now=NOW)
+
+    card = store.get_card(con, "watch-card")
+    assert card["watch_process"] == "python3 -m collector"
+    assert card["watch_path"] == "/data/out"
+    assert card["allow_run"] == "no"
+
+    add_rows = [row for row in store.get_log(con, "watch-card") if row["kind"] == "add"]
+    assert len(add_rows) == len(BASE) + 3
+    new_rows = [
+        row for row in add_rows
+        if row["field"] in ("watch_process", "watch_path", "allow_run")
+    ]
+    assert len(new_rows) == 3
+    assert all(row["old"] is None for row in new_rows)
+
+    changes = store.set_card(con, "watch-card", {"allow_run": "yes"}, now=T1)
+    assert changes == [{"field": "allow_run", "old": "no", "new": "yes"}]
+    set_rows = [row for row in store.get_log(con, "watch-card") if row["kind"] == "set"]
+    assert len(set_rows) == 1
+    assert (set_rows[0]["field"], set_rows[0]["old"], set_rows[0]["new"]) == (
+        "allow_run", "no", "yes",
+    )
+
+    before = _count(con, "change_log")
+    assert store.set_card(con, "watch-card", {"allow_run": "yes"}, now=T2) == []
+    assert _count(con, "change_log") == before
+
+
+def test_new_declared_fields_are_refused_when_wrong(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_card = store.get_card(con, "gms-recorder")
+    before_log = _count(con, "change_log")
+
+    cases = (
+        ({"watch_path": "relative/dir"}, "format"),
+        ({"watch_process": "a\nb"}, "format"),
+        ({"allow_run": "maybe"}, "enum"),
+        ({"allow_run": ""}, "missing"),
+    )
+    for fields, rule in cases:
+        with pytest.raises(model.Refused) as excinfo:
+            store.set_card(con, "gms-recorder", fields, now=T1)
+        assert excinfo.value.rule == rule, (fields, excinfo.value.message)
+        assert store.get_card(con, "gms-recorder") == before_card
+        assert _count(con, "change_log") == before_log
+
+
+def test_observe_cannot_write_the_new_declared_fields(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_log = _count(con, "change_log")
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.observe_card(con, "gms-recorder", {"allow_run": "no"}, how="x")
+    assert excinfo.value.rule == "wrong_verb"
+    assert excinfo.value.verb == "set"
+    assert store.get_card(con, "gms-recorder")["allow_run"] == "yes"
+    assert _count(con, "change_log") == before_log
+
+
+# --- proposals ----------------------------------------------------------------
+
+def test_put_proposal_stores_canonical_body_and_expiry(tmp_path):
+    con = _store(tmp_path)
+    row = store.put_proposal(con, "sync", {"b": 1, "a": [2]}, proposal_id="abc123def4", now=NOW)
+    assert (row["id"], row["kind"]) == ("abc123def4", "sync")
+    assert row["body"] == {"b": 1, "a": [2]}
+    assert row["created_at"] == NOW
+    assert row["expires_at"] == EXPIRY
+    assert row["applied_at"] is None
+
+    stored = con.execute(
+        "SELECT body FROM proposal WHERE id = ?", ("abc123def4",)
+    ).fetchone()[0]
+    assert stored == '{"a":[2],"b":1}'
+
+
+def test_put_proposal_same_id_refreshes_but_keeps_applied_at(tmp_path):
+    con = _store(tmp_path)
+    store.put_proposal(con, "start", {"x": 1}, proposal_id="p1", now=NOW)
+    applied = store.mark_proposal_applied(con, "p1", now=NOW)
+    assert applied["applied_at"] == NOW
+
+    row = store.put_proposal(con, "start", {"x": 2}, proposal_id="p1", now=EARLY)
+    assert row["created_at"] == EARLY
+    assert row["expires_at"] == "2026-11-27T10:25:00Z"
+    assert row["body"] == {"x": 2}
+    assert row["applied_at"] == NOW
+    assert _count(con, "proposal") == 1
+
+
+def test_put_proposal_rejects_unknown_kind(tmp_path):
+    con = _store(tmp_path)
+    with pytest.raises(model.Refused) as excinfo:
+        store.put_proposal(con, "deploy", {"x": 1}, proposal_id="p1", now=NOW)
+    assert excinfo.value.rule == "enum"
+    assert "sync, start, stop" in str(excinfo.value)
+    assert _count(con, "proposal") == 0
+
+
+def test_mark_proposal_applied_rules(tmp_path):
+    con = _store(tmp_path)
+    with pytest.raises(model.Refused) as excinfo:
+        store.mark_proposal_applied(con, "nope", now=NOW)
+    assert excinfo.value.rule == "unknown_proposal"
+
+    store.put_proposal(con, "stop", {"z": 0}, proposal_id="p1", now=NOW)
+    with pytest.raises(model.Refused) as excinfo:
+        store.mark_proposal_applied(con, "p1", now=EXPIRY)
+    assert excinfo.value.rule == "expired"
+    assert store.get_proposal(con, "p1")["applied_at"] is None
+
+    row = store.mark_proposal_applied(con, "p1", now=EARLY)
+    assert row["applied_at"] == EARLY
+
+    with pytest.raises(model.Refused) as excinfo:
+        store.mark_proposal_applied(con, "p1", now="2026-11-27T10:11:00Z")
+    assert excinfo.value.rule == "applied"
+    assert store.get_proposal(con, "p1")["applied_at"] == EARLY
+    assert store.get_proposal(con, "absent") is None
+
+
+# --- sync_run, untracked, drift ----------------------------------------------
+
+def test_sync_run_upserts_per_scope(tmp_path):
+    con = _store(tmp_path)
+    store.put_sync_run(con, "prod", "eu-west-1", proposal_id="p1", calls=7, denied=1, now=NOW)
+    store.put_sync_run(con, "prod", "us-east-1", proposal_id="p2", calls=3, denied=0, now=NOW)
+    store.put_sync_run(con, "prod", "eu-west-1", proposal_id="p3", calls=9, denied=2, now=T1)
+
+    rows = store.get_sync_runs(con)
+    assert [(row["account"], row["region"]) for row in rows] == [
+        ("prod", "eu-west-1"), ("prod", "us-east-1"),
+    ]
+    assert len(rows) == 2
+    first = rows[0]
+    assert (first["at"], first["proposal_id"], first["calls"], first["denied"]) == (
+        T1, "p3", 9, 2,
+    )
+    assert (rows[1]["at"], rows[1]["calls"], rows[1]["denied"]) == (NOW, 3, 0)
+
+
+def test_replace_untracked_replaces_only_its_scope(tmp_path):
+    con = _store(tmp_path)
+    rows_a = [
+        {"provider_id": "i-1", "provider": "aws", "size": "t3.micro", "state": "running",
+         "dollars_per_day": 0.5},
+        {"provider_id": "i-2", "provider": "aws", "size": None, "state": "stopped",
+         "dollars_per_day": None},
+    ]
+    rows_b = [{"provider_id": "d-1", "provider": "digitalocean", "size": "s-1vcpu-1gb",
+               "state": "running", "dollars_per_day": 0.25}]
+    assert store.replace_untracked(con, "prod", "eu-west-1", rows_a, now=NOW) == 2
+    assert store.replace_untracked(con, "do", "sgp1", rows_b, now=NOW) == 1
+
+    assert store.replace_untracked(con, "prod", "eu-west-1", [rows_a[0]], now=T1) == 1
+    listed = store.list_untracked(con)
+    assert len(listed) == 2
+    assert [(row["provider"], row["provider_id"]) for row in listed] == [
+        ("aws", "i-1"), ("digitalocean", "d-1"),
+    ]
+    assert listed[0]["seen_at"] == T1 and listed[0]["dollars_per_day"] == 0.5
+    assert (listed[1]["account"], listed[1]["region"]) == ("do", "sgp1")
+
+    before = store.list_untracked(con)
+    with pytest.raises(model.Refused) as excinfo:
+        store.replace_untracked(
+            con, "prod", "eu-west-1",
+            [{"provider_id": "i-9", "provider": "aws", "dollars_per_day": 1.0}],
+            now=T2,
+        )
+    assert excinfo.value.rule == "missing"
+    assert excinfo.value.field == "state"
+    assert store.list_untracked(con) == before
+
+
+def test_replace_drift_scopes_by_card_account_and_region(tmp_path):
+    con = _store(tmp_path)
+    store.add_card(con, "c1-card", {"type": "ec2", "account": "x", "region": "eu"}, now=NOW)
+    store.add_card(con, "c2-card", {"type": "ec2", "account": "x", "region": "us"}, now=NOW)
+
+    assert store.replace_drift(con, "x", "eu", [
+        {"card": "c1-card", "field": "state", "cloud_value": "stopped", "card_value": "running"},
+    ], now=NOW) == 1
+    assert store.replace_drift(con, "x", "us", [
+        {"card": "c2-card", "field": "size_slug", "cloud_value": "t3.small",
+         "card_value": "t3.micro"},
+    ], now=NOW) == 1
+    assert [row["card"] for row in store.list_drift(con)] == ["c1-card", "c2-card"]
+
+    assert store.replace_drift(con, "x", "eu", [], now=T1) == 0
+    assert [row["card"] for row in store.list_drift(con)] == ["c2-card"]
+
+    before = store.list_drift(con)
+    with pytest.raises(model.Refused) as excinfo:
+        store.replace_drift(con, "x", "eu", [
+            {"card": "c2-card", "field": "state", "cloud_value": "a", "card_value": "b"},
+        ], now=T2)
+    assert excinfo.value.rule == "unknown_card"
+    assert store.list_drift(con) == before
+
+
+# --- run log ------------------------------------------------------------------
+
+def test_log_run_appends_one_run_row(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    before_card = store.get_card(con, "gms-recorder")
+    before_log = _count(con, "change_log")
+
+    row_id = store.log_run(con, "gms-recorder", "df -h  ", actor="agent", now=T1)
+    assert _count(con, "change_log") == before_log + 1
+    row = store.get_log(con, "gms-recorder", limit=1)[0]
+    assert row["id"] == row_id
+    assert (row["kind"], row["field"], row["actor"], row["at"]) == ("run", "run", "agent", T1)
+    assert row["new"] == "df -h  "
+    assert row["old"] is None and row["note"] is None
+    assert store.get_card(con, "gms-recorder") == before_card
+
+    for blank in (None, "", "   "):
+        with pytest.raises(model.Refused) as excinfo:
+            store.log_run(con, "gms-recorder", blank, now=T2)
+        assert excinfo.value.rule == "missing"
+        assert excinfo.value.field == "command"
+    with pytest.raises(model.Refused) as excinfo:
+        store.log_run(con, "absent-card", "ls", now=T2)
+    assert excinfo.value.rule == "unknown_card"
+    assert _count(con, "change_log") == before_log + 1
+
+
+def test_new_writes_take_the_write_lock_first(tmp_path):
+    con = _store(tmp_path)
+    _add(con, "lock-one")
+    _add(con, "lock-two")
+    calls = [
+        ("put_proposal", lambda c: store.put_proposal(
+            c, "sync", {"a": 1}, proposal_id="p1", now=NOW)),
+        ("put_sync_run", lambda c: store.put_sync_run(
+            c, "prod", "eu-west-1", proposal_id="p1", calls=1, denied=0, now=NOW)),
+        ("replace_untracked", lambda c: store.replace_untracked(
+            c, "prod", "eu-central-1",
+            [{"provider_id": "i-1", "provider": "aws", "state": "running"}], now=NOW)),
+        ("replace_drift", lambda c: store.replace_drift(
+            c, "prod", "ap-southeast-1",
+            [{"card": "lock-one", "field": "state", "cloud_value": "a", "card_value": "b"}],
+            now=NOW)),
+        ("log_run", lambda c: store.log_run(c, "lock-one", "ls", now=NOW)),
+    ]
+    for label, call in calls:
+        statements = []
+        con.set_trace_callback(statements.append)
+        try:
+            call(con)
+        finally:
+            con.set_trace_callback(None)
+        assert statements, label
+        index = _first_begin_immediate(statements)
+        assert index == 0, "%s: first statement is not BEGIN IMMEDIATE: %r" % (
+            label, statements[:5]
+        )
+        reads_before = [
+            statement for statement in statements[:index]
+            if " ".join(str(statement).split()).upper().startswith("SELECT")
+        ]
+        assert reads_before == [], (label, reads_before)
+
+
+def test_new_tables_survive_a_refusal_atomically(tmp_path):
+    con = _store(tmp_path)
+    _add(con)
+    with pytest.raises(model.Refused) as excinfo:
+        store.replace_drift(con, "prod", "ap-southeast-1", [
+            {"card": "absent-card", "field": "state", "cloud_value": "a", "card_value": "b"},
+        ], now=NOW)
+    assert excinfo.value.rule == "unknown_card"
+    assert con.in_transaction is False
+    assert store.list_drift(con) == []
+
+    store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p1", calls=1, denied=0,
+                       now=NOW)
+    assert len(store.get_sync_runs(con)) == 1

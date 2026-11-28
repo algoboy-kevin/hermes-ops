@@ -35,13 +35,14 @@ EXIT_USAGE = 2
 NOT_IMPLEMENTED_EXIT = EXIT_USAGE
 
 STUB_VERBS = (
-    "sync", "check", "ssh", "run", "tunnel", "start", "stop", "destroy", "create",
+    "sync", "adopt", "check", "ssh", "run", "tunnel", "start", "stop", "destroy", "create",
+    "deploy", "fetch",
 )
 WRITE_VERBS = ("add", "set", "observe")
 READ_VERBS = ("show", "list", "log", "lint")
 VERB_NAMES = WRITE_VERBS + READ_VERBS
 
-STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.1.0 (planned: v0.2.0 or later)"
+STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.2.0 (planned: v0.3.0 or later)"
 
 USAGE_LINES = (
     "usage: hermes ops <VERB> [args]",
@@ -56,7 +57,7 @@ USAGE_LINES = (
     "  list [--state S] [--all] [--stale-hours N]",
     "  log [NAME] [--limit N]",
     "  lint",
-    "  sync check ssh run tunnel start stop destroy create   (not implemented in v0.1.0)",
+    "  sync adopt check ssh run tunnel start stop destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
     "read verbs take --json.",
@@ -80,6 +81,9 @@ ADD_FIELDS = (
     ("running_rate", "Dollars per day while running"),
     ("stopped_rate", "Dollars per day while stopped"),
     ("rate_source", "api, catalog or manual"),
+    ("watch_process", "pgrep -f pattern of the process that proves the card is alive"),
+    ("watch_path", "Directory on the host whose newest file proves the card is writing"),
+    ("allow_run", "yes or no: may `run` execute commands on this card"),
 )
 
 
@@ -89,7 +93,7 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
     """Build the verb tree of S4 on the parser Hermes hands over."""
     subparser.description = (
         "Hermes ops: cards for the machines you keep, written by the agent and read"
-        " from one SQLite file. No cloud call in v0.1.0."
+        " from one SQLite file. No cloud call yet."
     )
     subs = subparser.add_subparsers(dest="ops_action", metavar="VERB")
 
@@ -154,7 +158,7 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
                         help="Print one JSON object")
 
     for verb in STUB_VERBS:
-        p_stub = subs.add_parser(verb, help="NOT IMPLEMENTED in v0.1.0")
+        p_stub = subs.add_parser(verb, help="NOT IMPLEMENTED in v0.2.0")
         p_stub.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
 
