@@ -40,6 +40,19 @@ class Instance:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class Ingress:
+    """What a security group lets reach port 22, as the diagnosis reports it (R33).
+
+    `sources` are the IPv4 CIDR strings that may connect on port 22 through the
+    instance's groups and `group_id` is the group the fix command would extend (None
+    when the provider cannot say which one it is).
+    """
+
+    group_id: Optional[str] = None
+    sources: tuple = ()
+
+
 class ProviderError(Exception):
     """A provider call that failed; `denied` says the cloud refused it."""
 
@@ -65,6 +78,10 @@ class Provider:
     def describe(self, account, region, provider_id) -> Optional[Instance]:
         raise NotImplementedError("Provider.describe")
 
+    def ingress_sources(self, account, region, provider_id) -> Ingress:
+        """What may reach port 22 (R33); the real providers say so until OPS-24."""
+        raise NotImplementedError("Provider.ingress_sources")
+
     def start(self, account, region, provider_id) -> None:
         raise NotImplementedError("Provider.start")
 
@@ -83,6 +100,7 @@ class StubProvider(Provider):
         self.calls: List[tuple] = []
         self._instances: List[Instance] = list(instances)
         self._regions = None if regions is None else list(regions)
+        self._ingress: Dict[str, Ingress] = {}
 
     def set_instances(self, instances) -> None:
         """Replace what the stub reports: "the cloud changed afterwards"."""
@@ -127,6 +145,17 @@ class StubProvider(Provider):
         self._record("describe", account, region, provider_id)
         self._refuse_if_denied("describe", region)
         return self._find(account, region, provider_id)
+
+    def set_ingress(self, provider_id, group_id=None, sources=()) -> None:
+        """Script the Ingress `ingress_sources` answers for PROVIDER_ID (R33)."""
+        self._ingress[provider_id] = Ingress(group_id=group_id, sources=tuple(sources))
+
+    def ingress_sources(self, account, region, provider_id) -> Ingress:
+        self._record("ingress_sources", account, region, provider_id)
+        self._refuse_if_denied("ingress_sources", region)
+        if self._find(account, region, provider_id) is None:
+            raise ProviderError("ingress_sources", "no such instance")
+        return self._ingress.get(provider_id, Ingress())
 
     def start(self, account, region, provider_id) -> None:
         self._record("start", account, region, provider_id)

@@ -1,12 +1,14 @@
-"""The four pure helpers the access verbs share: a spec, a command, a clock, a banner.
+"""The pure helpers the access verbs share: a spec, a command, a clock, a banner.
 
 Nothing here reads the store, builds an ssh argv or writes to a stream: cli.py
 holds the handlers and the wording, `sshrun` holds the argv, and this module only
-answers yes/no questions about text and time (S3 section 5, OPS-9).
+answers yes/no questions about text and time (S3 section 5, OPS-9) plus the lines
+of a connection diagnosis (R33, OPS-26).
 """
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import shlex
 
@@ -67,3 +69,76 @@ def stale(last_observed_at, now, limit=STALE_SECONDS) -> bool:
 def is_host_key_change(stderr) -> bool:
     """True when ssh's own banner says the host key is not the one we pinned."""
     return HOST_KEY_CHANGED in (stderr or "")
+
+
+def diagnose(*, kind, account, region, provider_id, state, state_error,
+             ingress, ingress_error, egress, egress_error) -> list:
+    """The lines of a failed connection's diagnosis, in order; nothing printed (R33).
+
+    Every fact is handed in: `state`/`ingress`/`egress` when the provider and the
+    network answered, the matching `*_error` text when they did not. An AWS card
+    whose address is not allowed gets the exact read-only fix command, PRINTED and
+    never run; a DigitalOcean card gets the firewall line and no command at all.
+    A source CIDR that cannot be parsed is ignored, so the function never raises.
+    """
+    lines = []
+    if state is not None:
+        lines.append("diagnosis  instance %s is %s" % (provider_id, state))
+    else:
+        lines.append("diagnosis  UNKNOWN describe: %s" % (state_error,))
+    if egress is not None:
+        lines.append("diagnosis  your address is %s" % (egress,))
+    else:
+        lines.append("diagnosis  UNKNOWN egress: %s" % (egress_error,))
+
+    aws = kind == "aws"
+    if aws:
+        if ingress is not None:
+            sources = ", ".join(ingress.sources) if ingress.sources else "nothing"
+            lines.append("diagnosis  port 22 is open to: %s  (group %s)"
+                         % (sources, ingress.group_id or "-"))
+        else:
+            lines.append("diagnosis  UNKNOWN ingress_sources: %s" % (ingress_error,))
+
+    if state is not None and state != "running":
+        lines.append("diagnosis  the provider reports the instance %s, not running;"
+                     " try: hermes ops sync" % (state,))
+
+    if aws and egress is not None and ingress is not None:
+        allowed = False
+        try:
+            address = ipaddress.ip_address(str(egress))
+        except ValueError:
+            address = None
+        if address is not None:
+            for source in ingress.sources:
+                try:
+                    network = ipaddress.ip_network(str(source), strict=False)
+                except ValueError:
+                    continue                # a source we cannot parse allows nothing
+                if network.version == address.version and address in network:
+                    allowed = True
+                    break
+        if allowed:
+            lines.append("diagnosis  your address is allowed on port 22; the cause is"
+                         " elsewhere (sshd, key, route, host firewall)")
+        else:
+            lines.append("diagnosis  your address is NOT allowed on port 22")
+            if ingress.group_id is None:
+                lines.append("diagnosis  no security group id is known; look at the"
+                             " instance's groups in the console")
+            else:
+                lines.append("diagnosis  fix (printed, not run): " + " ".join([
+                    "aws", "--profile", shlex.quote(str(account)),
+                    "--region", shlex.quote(str(region)),
+                    "ec2", "authorize-security-group-ingress",
+                    "--group-id", shlex.quote(str(ingress.group_id)),
+                    "--protocol", "tcp", "--port", "22",
+                    "--cidr", shlex.quote("%s/32" % (egress,)),
+                ]))
+
+    if kind == "digitalocean":
+        target = "%s/32" % (egress,) if egress is not None else "your address"
+        lines.append("diagnosis  DigitalOcean cloud firewalls are not read in v0.2.0;"
+                     " check the firewall of droplet %s for %s" % (provider_id, target))
+    return lines

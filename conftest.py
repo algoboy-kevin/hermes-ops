@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 
 import pytest  # noqa: E402
 
+import egress  # noqa: E402
 import providers  # noqa: E402
 import spawn  # noqa: E402
 import sshrun  # noqa: E402
@@ -38,6 +39,8 @@ def _no_process_and_no_registered_provider(monkeypatch):
     providers.reset()
     # A runner registered by one test must never answer for the next one.
     sshrun.reset_runner()
+    # Nor may an egress address scripted by one test leak into the next one.
+    egress.reset_source()
 
 
 @pytest.fixture(autouse=True)

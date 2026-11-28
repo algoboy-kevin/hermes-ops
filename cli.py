@@ -6,8 +6,11 @@ Every fact, field rule and number comes from `store`, `model`, `cost`, `views` a
 exit 1. `sync` reads clouds, and `start`/`stop` do the same through `lifecycle`,
 only through the registered providers: cli.py itself never spawns a process, opens
 a socket or talks to a provider CLI. `ssh`/`run`/`tunnel` build one argv and hand
-it to the registered ssh runner (spawn.py, reached only through sshreal.py). The
-remaining four verbs of S4 are loud stubs that say so and exit 2.
+it to the registered ssh runner (spawn.py, reached only through sshreal.py). When
+one of those three cannot connect, its failure carries a diagnosis (instance state,
+what port 22 allows, this machine's egress address) read through the providers and
+egress.py only — a fix command is printed, never run. The remaining four verbs of
+S4 are loud stubs that say so and exit 2.
 """
 
 from __future__ import annotations
@@ -23,12 +26,13 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import (access, cloud, cost, lifecycle, model, plan, probe, providers, sshrun,
-                   store, syncer, views)
+    from . import (access, cloud, cost, egress, lifecycle, model, plan, probe, providers,
+                   sshrun, store, syncer, views)
 except ImportError:
     import access  # type: ignore[no-redef]
     import cloud  # type: ignore[no-redef]
     import cost  # type: ignore[no-redef]
+    import egress  # type: ignore[no-redef]
     import lifecycle  # type: ignore[no-redef]
     import model  # type: ignore[no-redef]
     import plan  # type: ignore[no-redef]
@@ -776,14 +780,24 @@ def _verb_access(con, verb, args, context, *, actor, now, json_mode):
     try:
         rc = sshrun.get_runner().interactive(argv)
     except sshrun.SshError as exc:
+        message = "ssh %s: %s | try: %s" % (
+            exc.kind, exc.message,
+            sshrun.ssh_print(target, None, tty=tty, forwards=forwards, accept_new=True),
+        )
         raise model.Refused(
-            "ssh",
-            "ssh %s: %s | try: %s" % (
-                exc.kind, exc.message,
-                sshrun.ssh_print(target, None, tty=tty, forwards=forwards, accept_new=True),
-            ),
+            "ssh", "\n".join([message] + _diagnose_connection(con, card)),
             field="address",
         )
+    if rc == 255:
+        # R33: the hand-over failed to connect; the diagnosis goes to stderr, one
+        # line each, and rides in the JSON payload when --json asked for one.
+        found = _diagnose_connection(con, card)
+        if json_mode:
+            return rc, json.dumps({
+                "ok": rc == 0, "exit": rc, "card": name, "verb": verb, "argv": argv,
+                "diagnosis": found,
+            }) + "\n", note
+        return rc, "", note + "\n".join(found) + "\n"
     if json_mode:
         return rc, json.dumps({
             "ok": rc == 0, "exit": rc, "card": name, "verb": verb, "argv": argv,
@@ -896,7 +910,9 @@ def _run_remote(con, card, target, command, timeout, *, actor, now, json_mode, n
         result = sshrun.get_runner().run(target, command, timeout=timeout)
     except sshrun.SshError as exc:
         raise model.Refused(
-            "ssh", "ssh %s: %s | try: %s" % (exc.kind, exc.message, printed),
+            "ssh",
+            "\n".join(["ssh %s: %s | try: %s" % (exc.kind, exc.message, printed)]
+                      + _diagnose_connection(con, card)),
             field="address",
         )
     if result.rc == 255:
@@ -911,7 +927,11 @@ def _run_remote(con, card, target, command, timeout, *, actor, now, json_mode, n
         tail = (result.stderr or "").strip().splitlines()
         if tail:
             detail += ": " + tail[-1]
-        raise model.Refused("ssh", "%s | try: %s" % (detail, printed), field="address")
+        raise model.Refused(
+            "ssh", "\n".join(["%s | try: %s" % (detail, printed)]
+                             + _diagnose_connection(con, card)),
+            field="address",
+        )
     if json_mode:
         payload = {
             "ok": True, "exit": result.rc, "card": name, "command": command,
@@ -919,6 +939,77 @@ def _run_remote(con, card, target, command, timeout, *, actor, now, json_mode, n
         }
         return result.rc, json.dumps(payload) + "\n", note
     return result.rc, result.stdout, note + (result.stderr or "")
+
+
+def _diagnosis_error(exc):
+    """A provider failure as the text after `UNKNOWN <call>:` (the call is named by the line)."""
+    return exc.message + (" (denied)" if exc.denied else "")
+
+
+def _diagnose_connection(con, card):
+    """Why a connection failed, as lines (R33): reads only, never raises, writes nothing.
+
+    The only provider calls are `describe` (the instance state) and, on an AWS card,
+    `ingress_sources` (what port 22 allows); the operator's own address comes from
+    `egress`. Nothing here stores a row, observes the card or logs a run, and the fix
+    command the lines may carry is printed, never run.
+    """
+    name = card["name"]
+    provider_id = _open_instance_id(con, name)
+    if provider_id is None:
+        return ["diagnosis  UNKNOWN describe: %s has no instance id" % (name,)]
+
+    kind = account = region = None
+    state = ingress = None
+    state_error = ingress_error = egress_error = None
+    impl = None
+    try:
+        kind = providers.provider_kind_for(card["type"])
+        account, region = card["account"], card["region"]
+        _kind, impl = _provider_for(card)
+    except (ValueError, model.Refused) as exc:
+        state_error = str(exc)
+    if impl is not None:
+        try:
+            live = impl.describe(account, region, provider_id)
+        except NotImplementedError:                   # the real providers until OPS-24
+            state_error = "not available yet (OPS-24)"
+        except providers.ProviderError as exc:
+            state_error = _diagnosis_error(exc)
+        except Exception as exc:                      # a diagnosis never raises
+            state_error = str(exc)
+        else:
+            if live is None:
+                state_error = "not found in %s/%s" % (account, region)
+            else:
+                state = live.state
+        if kind == "aws":
+            try:
+                ingress = impl.ingress_sources(account, region, provider_id)
+            except NotImplementedError:               # the real providers until OPS-24
+                ingress_error = "not available yet (OPS-24)"
+            except providers.ProviderError as exc:
+                ingress_error = _diagnosis_error(exc)
+            except Exception as exc:                  # a diagnosis never raises
+                ingress_error = str(exc)
+
+    egress_address = None
+    try:
+        egress_address = egress.get_source().address()
+    except NotImplementedError:
+        egress_error = "not available yet"
+    except Exception as exc:
+        egress_error = str(exc)
+
+    try:
+        return access.diagnose(
+            kind=kind, account=account, region=region, provider_id=provider_id,
+            state=state, state_error=state_error, ingress=ingress,
+            ingress_error=ingress_error, egress=egress_address,
+            egress_error=egress_error,
+        )
+    except Exception as exc:                          # a diagnosis never raises
+        return ["diagnosis  UNKNOWN internal: %s" % (exc,)]
 
 
 def _hoist_run_options(args):

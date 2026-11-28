@@ -169,3 +169,41 @@ def test_providers_module_has_no_process_or_network_access():
     text = PROVIDER_SOURCE.read_text(encoding="utf-8")
     for token in ("subprocess", "socket", "os.environ", "urllib", "http"):
         assert token not in text, token
+
+
+# --- OPS-26: the ingress interface and the stub's scripted answer ------------------
+
+def test_stub_ingress_sources_answers_from_the_script_and_records_the_call():
+    stub = providers.StubProvider(instances=[_inst(provider_id="i-1")])
+    assert stub.ingress_sources("prod", "eu-west-1", "i-1") == providers.Ingress()
+    assert stub.calls[-1] == ("ingress_sources", "prod", "eu-west-1", "i-1")
+
+    stub.set_ingress("i-1", "sg-123", ("198.51.100.0/28",))
+    assert stub.ingress_sources("prod", "eu-west-1", "i-1") == providers.Ingress(
+        group_id="sg-123", sources=("198.51.100.0/28",))
+    assert stub.calls[-1] == ("ingress_sources", "prod", "eu-west-1", "i-1")
+
+
+def test_stub_ingress_sources_denies_like_every_other_call():
+    stub = providers.StubProvider(instances=[_inst(provider_id="i-1")],
+                                  denied=("ingress_sources",))
+    with pytest.raises(providers.ProviderError) as excinfo:
+        stub.ingress_sources("prod", "eu-west-1", "i-1")
+    assert excinfo.value.call == "ingress_sources"
+    assert excinfo.value.denied is True
+    assert stub.calls == [("ingress_sources", "prod", "eu-west-1", "i-1")]
+
+
+def test_stub_ingress_sources_refuses_an_id_it_does_not_hold():
+    stub = providers.StubProvider(instances=[_inst(provider_id="i-1")])
+    with pytest.raises(providers.ProviderError) as excinfo:
+        stub.ingress_sources("prod", "eu-west-1", "i-9")
+    assert excinfo.value.denied is False
+    assert str(excinfo.value) == "ingress_sources: no such instance"
+    assert stub.calls == [("ingress_sources", "prod", "eu-west-1", "i-9")]
+
+
+def test_base_provider_ingress_sources_raises_not_implemented():
+    with pytest.raises(NotImplementedError) as excinfo:
+        providers.Provider().ingress_sources("prod", "eu-west-1", "i-1")
+    assert str(excinfo.value) == "Provider.ingress_sources"
