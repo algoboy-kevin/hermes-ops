@@ -1,5 +1,5 @@
 name: ops
-version: 0.1.0
+version: 0.2.0
 description: "Cards for the cloud machines you keep: cost per day, mounted build, specs, state. The agent writes them through `hermes ops`."
 author: kevin
 kind: standalone

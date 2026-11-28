@@ -53,7 +53,7 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "0.1.0"
+const VERSION = "0.2.0"
 
 //: lifecycle order — the status chips render in this order
 const STATES = ["drafted", "running", "stopped", "destroyed"]

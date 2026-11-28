@@ -172,12 +172,14 @@ def test_core_section_is_pure() -> None:
 #: (OPS-17): `RESERVED.header` (the header's Sync all) was removed and `EMPTY_TEXT` lost its
 #: duplicate "No cards yet." and its backticks; the diff against def6106 is exactly those two
 #: hunks. Any other core change must fail this test. Re-pinned a second time by the v0.1.0
-#: version bump (`const VERSION` is inside the core): that line is the only difference.
+#: version bump (`const VERSION` is inside the core): that line is the only difference. Re-pinned a
+#: third time by the v0.2.0 page (OPS-28: `tileModel` drift/dead, the `driftOnly` filter) and a
+#: fourth by the v0.2.0 version bump (`const VERSION` again, in its own commit).
 #: Re-pinned a third time by OPS-28 (v0.2.0 page): `tileModel` gained drift/dead,
 #: `filterCards`/`activeFilterCount`/`initialNav`/`navReducer` gained `driftOnly`; nothing
 #: else in the core changed (five hunks: filterCards, activeFilterCount, tileModel,
 #: initialNav+NAV_KEYS, clearFilters).
-CORE_SHA256 = "9de18b8f5a3b2d7d3f2aa0fa0666a8dcf20a80c75dcd8a9e92b52feb6c327f2c"
+CORE_SHA256 = "9667b8d07a38deb5abefeab2ced0ba3ea7553dd324ee8872c7a018df6ed7ed66"
 
 
 def core_bytes(text: str) -> bytes:

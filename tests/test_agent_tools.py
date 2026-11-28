@@ -481,7 +481,11 @@ def test_extra_plugin_yaml_lists_the_four_tools(home: Path):
     assert manifest["provides_tools"] == ["ops_list", "ops_show", "ops_lint",
                                           "ops_sync_proposal"]
     assert manifest["provides_hooks"] == []
-    assert manifest["version"] == "0.1.0"
+    # the version is not pinned here (a bump must not break this test): it only has to be
+    # the same one the dashboard manifest declares (test_desktop_assets pins the three together)
+    import json
+    dashboard = json.loads((PLUGIN_YAML.parent / "dashboard" / "manifest.json").read_text())
+    assert manifest["version"] == dashboard["version"]
 
 
 @pytest.mark.parametrize("field,value", [
