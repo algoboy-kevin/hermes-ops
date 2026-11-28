@@ -229,14 +229,39 @@ def test_ensure_registered_preserves_a_stub_and_rejects_unknown_kinds():
     assert excinfo.value.denied is False
 
 
-def test_real_providers_leave_describe_start_and_stop_alone():
-    for impl in (cloud.AwsProvider(FakeRunner([])), cloud.DoProvider(FakeRunner([]))):
-        with pytest.raises(NotImplementedError):
-            impl.describe("a", "b", "c")
-        with pytest.raises(NotImplementedError):
-            impl.start("a", "b", "c")
-        with pytest.raises(NotImplementedError):
-            impl.stop("a", "b", "c")
+def test_real_providers_no_longer_raise_not_implemented_for_describe_start_stop():
+    aws_id = "i-0abc1234def567890"
+    aws_runner = FakeRunner([
+        (("aws", "--profile", "kevin", "--region", "eu-west-1", "ec2",
+          "describe-instances", "--instance-ids", aws_id, "--output", "json"),
+         _ok(AWS_PAYLOAD)),
+        (("aws", "--profile", "kevin", "--region", "eu-west-1", "ec2",
+          "start-instances", "--instance-ids", aws_id, "--output", "json"),
+         _ok({"StartingInstances": []})),
+        (("aws", "--profile", "kevin", "--region", "eu-west-1", "ec2",
+          "stop-instances", "--instance-ids", aws_id, "--output", "json"),
+         _ok({"StoppingInstances": []})),
+    ])
+    aws = cloud.AwsProvider(aws_runner)
+    assert aws.describe("kevin", "eu-west-1", aws_id).state == "running"
+    assert aws.start("kevin", "eu-west-1", aws_id) is None
+    assert aws.stop("kevin", "eu-west-1", aws_id) is None
+
+    do_id = "98765432"
+    do_runner = FakeRunner([
+        (("doctl", "--context", "do-prod", "compute", "droplet", "get", do_id,
+          "--output", "json"), _ok(DO_PAYLOAD[0])),
+        (("doctl", "--context", "do-prod", "compute", "droplet-action", "power-on",
+          do_id, "--output", "json"), _ok({"action": {"id": 1}})),
+        (("doctl", "--context", "do-prod", "compute", "droplet-action", "shutdown",
+          do_id, "--output", "json"), _ok({"action": {"id": 2}})),
+    ])
+    do = cloud.DoProvider(do_runner)
+    assert do.describe("do-prod", "sgp1", do_id).state == "running"
+    assert do.start("do-prod", "sgp1", do_id) is None
+    assert do.stop("do-prod", "sgp1", do_id) is None
+    with pytest.raises(NotImplementedError):
+        do.ingress_sources("do-prod", "sgp1", do_id)
 
 
 def test_constants_are_exact():

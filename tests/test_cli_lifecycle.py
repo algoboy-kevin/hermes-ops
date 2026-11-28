@@ -446,15 +446,16 @@ def test_an_instance_missing_from_its_region_is_not_found(tmp_path):
     assert _proposals(db) == []
 
 
-def test_the_real_provider_cannot_describe_yet(tmp_path):
+def test_the_real_provider_refuses_a_malformed_id_before_any_process(tmp_path):
     db = tmp_path / "ops.db"
     _card(db, incarnation="i-1")
-    # No stub registered: cloud.ensure_registered registers the real aws provider,
-    # whose describe is still NotImplementedError (OPS-24).
+    # No stub registered: cloud.ensure_registered registers the real aws provider (OPS-24
+    # implemented describe). `i-1` is not a real EC2 id, so it is refused before any argv
+    # is built; the conftest bomb proves no process was started.
     rc, out, err = _run(db, ["stop", "box-one"])
 
     assert rc == 1 and out == ""
-    assert err.strip() == "refused: the real aws provider cannot describe yet (OPS-24)"
+    assert err.strip() == "refused: UNKNOWN describe: invalid instance id 'i-1'"
     assert _proposals(db) == []
 
 
