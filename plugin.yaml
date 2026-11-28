@@ -8,5 +8,9 @@ platforms:
   - macos
   - linux
   - windows
-provides_tools: []
+provides_tools:
+  - ops_list
+  - ops_show
+  - ops_lint
+  - ops_sync_proposal
 provides_hooks: []

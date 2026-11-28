@@ -285,3 +285,191 @@ def test_hint_counts_drafted_and_stopped_cards_as_live(plugin, home: Path):
     finally:
         con.close()
     assert "(2 live)" in plugin._prompt_section()
+
+
+# --------------------------------------------------------- OPS-21 A91: the counts
+#: The hint text before OPS-21, pinned byte for byte: the all-zero case must not move.
+PREVIOUS_HINT = (
+    "Cloud machines are tracked as ops cards (1 live). "
+    "After any start, stop, deploy, address change or check you perform on a machine, "
+    "update its card in the same turn: hermes ops set NAME FIELD=VALUE (declared facts) "
+    'or hermes ops observe NAME FIELD=VALUE --how "<the command you ran>" (what you saw). '
+    "Run hermes ops list before guessing what is running. Skill: ops:using-ops."
+)
+PRICED = {"running_rate": 0.5, "stopped_rate": 0.0, "rate_source": "manual"}
+
+
+def _seed_problems(*, unpriced: bool = False) -> None:
+    """One stale card, one drifted card, one untracked instance (and maybe unpriced)."""
+    con = store.connect()
+    try:
+        store.add_card(con, "box-warm", {"type": "ec2", "account": "kevin",
+                                         "region": "eu-west-1", **PRICED})
+        store.observe_card(con, "box-warm", {"state": "running"},
+                           how="aws ec2 describe-instances --profile kevin",
+                           incarnation="i-1", now="2020-01-01T00:00:00Z")
+        store.add_card(con, "box-drift", {"type": "ec2", "account": "kevin",
+                                          "region": "eu-west-1", **PRICED})
+        store.observe_card(con, "box-drift", {"state": "running"},
+                           how="aws ec2 describe-instances --profile kevin",
+                           incarnation="i-2", now=store.now_utc())
+        store.replace_drift(con, "kevin", "eu-west-1", [
+            {"card": "box-drift", "field": "state", "cloud_value": "stopped",
+             "card_value": "running"},
+        ])
+        store.replace_untracked(con, "kevin", "eu-west-1", [
+            {"provider_id": "i-9", "provider": "aws", "state": "running", "size": "t3.nano"},
+            {"provider_id": "i-10", "provider": "aws", "state": "running", "size": "t3.micro"},
+        ])
+        if unpriced:
+            store.add_card(con, "box-noprice", {"type": "ec2", "account": "kevin",
+                                                "region": "eu-west-1"})
+            store.observe_card(con, "box-noprice", {"state": "running"},
+                               how="aws ec2 describe-instances --profile kevin",
+                               incarnation="i-3", now=store.now_utc())
+    finally:
+        con.close()
+
+
+def test_a91_the_hint_names_the_problem_counts(plugin, home: Path):
+    _seed_problems()
+    text = plugin._prompt_section()
+    assert "ops:using-ops" in text
+    assert "(2 live)" in text
+    assert "Check first: 1 stale, 1 drift, 2 untracked." in text
+    assert "unpriced" not in text.split("Check first:", 1)[1].split(".", 1)[0]
+    assert len(text) <= plugin.PROMPT_SECTION_BUDGET == 560
+    assert text.endswith("Skill: ops:using-ops.")
+    # One sentence, right after the first one, and the rest of the text is untouched.
+    assert text.startswith("Cloud machines are tracked as ops cards (2 live). Check first:")
+    assert text.replace(" Check first: 1 stale, 1 drift, 2 untracked.", "") == \
+        PREVIOUS_HINT.replace("(1 live)", "(2 live)")
+
+
+def test_a91_the_hint_lists_only_the_nonzero_counts(plugin, home: Path):
+    _seed_problems(unpriced=True)
+    text = plugin._prompt_section()
+    assert "Check first: 1 stale, 1 drift, 2 untracked, 1 unpriced." in text
+    assert text.endswith("Skill: ops:using-ops.")
+    assert len(text) <= 560
+
+
+def test_a91_the_hint_is_byte_identical_when_every_count_is_zero(plugin, home: Path):
+    con = store.connect()
+    try:
+        store.add_card(con, "box-calm", {"type": "ec2", "account": "kevin",
+                                         "region": "eu-west-1", **PRICED},
+                       now="2026-11-27T12:00:00Z")
+        store.observe_card(con, "box-calm", {"state": "running"},
+                           how="aws ec2 describe-instances --profile kevin",
+                           incarnation="i-1", now=store.now_utc())
+    finally:
+        con.close()
+    assert plugin._prompt_section() == PREVIOUS_HINT
+    assert "Check first" not in PREVIOUS_HINT
+
+
+def test_a91_the_hint_never_writes_and_never_calls_a_provider(
+        plugin, home: Path, monkeypatch: pytest.MonkeyPatch):
+    """The count reads are reads: bytes, schema version and the registry all stand."""
+    import providers
+
+    _seed_problems(unpriced=True)
+    db = store.db_path()
+    before = (_digest(db), _user_version(db))
+    seen: list = []
+    real_connect = sqlite3.connect
+
+    def recording_connect(*args, **kwargs):
+        seen.append((args, kwargs))
+        return real_connect(*args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sqlite3, "connect", recording_connect)
+        text = plugin._prompt_section()
+    assert "Check first: 1 stale, 1 drift, 2 untracked, 1 unpriced." in text
+    assert (_digest(db), _user_version(db)) == before
+    assert seen, "the hint read no store at all"
+    for args, kwargs in seen:
+        assert kwargs.get("uri") is True, kwargs
+        assert "mode=ro" in str(args[0] if args else kwargs.get("database")), args
+    # A provider call would have needed one of these, and the bomb would have fired.
+    pkg_providers = importlib.import_module(PLUGIN_NAME + ".providers")
+    assert providers.is_registered("aws") is False
+    assert providers.is_registered("digitalocean") is False
+    assert pkg_providers.is_registered("aws") is False
+    assert pkg_providers.is_registered("digitalocean") is False
+
+
+def test_a91_the_worst_case_hint_still_fits_and_ends_with_the_skill(plugin):
+    counts = (1, 9999, 9999, 9999, 9999)
+    text = plugin._hint_text(*counts)
+    assert "9999 stale, 9999 drift, 9999 untracked, 9999 unpriced" in text
+    assert text.endswith("Skill: ops:using-ops.")
+    assert len(text) <= plugin.PROMPT_SECTION_BUDGET == 560
+    assert text.count("9999") == 4
+
+
+def test_a91_an_over_budget_hint_keeps_the_counts_and_the_skill(plugin, monkeypatch):
+    """If it ever had to shrink, the middle sentence goes first, never the ends."""
+    monkeypatch.setattr(plugin, "PROMPT_SECTION_BUDGET", 300)
+    text = plugin._hint_text(1, 1, 1, 1, 1)
+    assert len(text) <= 300
+    assert text.startswith("Cloud machines are tracked as ops cards (1 live)."
+                           " Check first: 1 stale, 1 drift, 1 untracked, 1 unpriced.")
+    assert text.endswith("Run hermes ops list before guessing what is running."
+                         " Skill: ops:using-ops.")
+    assert plugin.HINT_MIDDLE not in text          # the middle sentence, not the ends, gave way
+
+
+# --------------------------------------------------------- OPS-21 A92: the skill
+RULES = (
+    "1. Read before you write:",
+    "2. Never type an observed field",
+    "3. Read the sync proposal",
+    "4. A billed action is a two-step",
+    "5. Use `--max-age` before syncing",
+    "6. Never put a secret",
+    "7. An UNKNOWN is not",
+    "8. After acting, record what changed",
+)
+
+
+def test_a92_the_skill_carries_the_eight_v0_2_0_rules():
+    text = SKILL_FILE.read_text(encoding="utf-8")
+    assert "## v0.2.0 rules" in text
+    for rule in RULES:
+        assert rule in text, rule
+    for number in range(1, 9):
+        assert re.search(r"^%d\. " % number, text, re.MULTILINE), number
+    for needle in ("`ops_sync_proposal`", "`hermes ops sync`", "`hermes ops sync --apply ID`",
+                   "`hermes ops stop NAME`", "`--yes --plan ID`", "`--max-age`",
+                   "`observe --how`", "UNKNOWN"):
+        assert needle in text, needle
+
+
+def test_a92_the_skill_says_v0_2_0_updates_the_observed_fields():
+    text = SKILL_FILE.read_text(encoding="utf-8")
+    assert "v0.1.0 has no cloud sync" not in text
+    assert "update the observed fields" in text
+    assert "## Not in v0.1.0" not in text
+
+
+def test_a92_the_skill_has_a_tools_section_naming_the_four_read_only_tools():
+    text = SKILL_FILE.read_text(encoding="utf-8")
+    assert "## Tools" in text
+    section = text.split("## Tools", 1)[1]
+    for name in ("ops_list", "ops_show", "ops_lint", "ops_sync_proposal"):
+        assert name in section, name
+    assert "read-only" in section
+    assert "CLI" in section
+
+
+def test_a92_the_skill_stays_short_with_its_description_unchanged(plugin):
+    text = SKILL_FILE.read_text(encoding="utf-8")
+    assert len(text) < 6000, len(text)
+    header = text.split("---\n")[1]
+    found = re.search(r'^description:\s*"?(.+?)"?\s*$', header, re.MULTILINE)
+    assert found, header
+    assert found.group(1).strip() == plugin.SKILL_DESCRIPTION
+    assert len(plugin.SKILL_DESCRIPTION) < 60

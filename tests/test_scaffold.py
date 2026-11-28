@@ -48,7 +48,7 @@ def test_manifest_fields():
     m = _manifest()
     assert m["name"] == "ops"
     assert m["kind"] == "standalone"
-    assert m["provides_tools"] == []
+    assert m["provides_tools"] == ["ops_list", "ops_show", "ops_lint", "ops_sync_proposal"]
     assert m["provides_hooks"] == []
     assert isinstance(m["version"], str) and m["version"].count(".") == 2
 
@@ -76,3 +76,26 @@ def test_bare_command_prints_usage(capsys):
     rc = ops_command(parser.parse_args([]))
     out = capsys.readouterr().out
     assert rc == 0 and "add" in out and "observe" in out
+
+
+def test_the_package_copy_of_spawn_cannot_start_a_process():
+    """Parent hardening (OPS-21 review): a real `aws` ran once through the PACKAGE copy of
+    spawn.py, which conftest's module-level bomb did not reach. subprocess itself is bombed."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    name = "ops_pkg_spawn_probe"
+    spec = importlib.util.spec_from_file_location(
+        name, root / "__init__.py", submodule_search_locations=[str(root)])
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[name] = package
+    try:
+        spec.loader.exec_module(package)
+        package_spawn = importlib.import_module(name + ".spawn")
+        with pytest.raises(AssertionError, match="a test must not start a process"):
+            package_spawn.run_command(["aws", "--version"], timeout=5)
+    finally:
+        for key in [k for k in sys.modules if k == name or k.startswith(name + ".")]:
+            del sys.modules[key]

@@ -8,7 +8,8 @@ description: "Use when you start, stop or find a cloud machine."
 `hermes ops` keeps one **card** per cloud machine (EC2 instance or droplet) in a
 single SQLite file. You are the only writer. The owner reads the cards on the
 Ops page and in `hermes ops list`, so a card is only useful if it is true and
-current. v0.1.0 has no cloud sync: nothing updates a card unless you do.
+current. v0.2.0 reads the clouds: `hermes ops sync` and `hermes ops check`
+update the observed fields, and nothing else on a card changes unless you do.
 
 ## When to write (same turn, not later)
 
@@ -67,10 +68,39 @@ No key, token, password or config content in any value, note or `--how`. The
 - Add `--json` to any verb for one JSON object. Add `--dry-run` to a write verb
   to see its changes without writing.
 
-Run `hermes ops list` before you guess what is running.
+Run `hermes ops list` before you guess what is running. When the session hint
+ends with `Check first: N stale, N drift, N untracked, N unpriced.`, those are
+the cards worth reading first.
 
-## Not in v0.1.0
+## v0.2.0 rules
 
-`sync`, `check`, `ssh`, `run`, `tunnel`, `start`, `stop`, `create` and the
-`destroy` verb are stubs that say NOT IMPLEMENTED (exit 2). Do not work around
-them by writing a state you did not observe.
+1. Read before you write: `ops_list` or `hermes ops list` first; never ask the
+   owner for an address, key path or build tag the store knows.
+2. Never type an observed field that `sync` or `check` can read; use
+   `observe --how` only for facts neither can reach.
+3. Read the sync proposal (`ops_sync_proposal` or `hermes ops sync`), then apply
+   THAT proposal id with `hermes ops sync --apply ID`; if the apply refuses
+   because the cloud changed, read the new proposal.
+4. A billed action is a two-step: `hermes ops stop NAME` (or start) prints a
+   plan; show it to the owner and wait for his word; only then `--yes --plan ID`.
+5. Use `--max-age` before syncing; a fresh sync is not repeated.
+6. Never put a secret in a `run` command line or a note: commands are logged and
+   notes are shown on the page.
+7. An UNKNOWN is not "gone": say which call was denied; a failed read never
+   means the machine is absent.
+8. After acting, record what changed with `observe --how`, and report what you
+   did NOT verify.
+
+## Tools
+
+Four read-only tools return the same JSON as the matching `--json` verb:
+`ops_list` (`list`), `ops_show NAME` (`show`), `ops_lint` (`lint`) and
+`ops_sync_proposal` (`sync`). None of them writes: no tool applies a proposal,
+starts, stops or runs anything. Every write stays a CLI verb (`add`, `set`,
+`observe`, `adopt`, `check`, `start`, `stop`, `run`), so a change is always a
+command the owner can see.
+
+## Not yet
+
+`create`, `destroy` and `fetch` are stubs that say NOT IMPLEMENTED (exit 2). Do
+not work around them by writing a state you did not observe.
