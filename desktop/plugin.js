@@ -1,8 +1,9 @@
 /*
  * ops — desktop page (plain ESM, loaded uncompiled by Hermes Desktop).
  *
- * One page for the cloud machines you keep: a header band with the fleet estimate and
- * the reserved `Sync all` control, one tab strip, the status chips with their tallies,
+ * One page for the cloud machines you keep: a header band with the title, the plugin version
+ * and the reserved `Sync all` control, a Cards row with Refresh and the blue New instance
+ * button, a notes banner holding the fleet estimate, the status chips with their tallies,
  * a funnel filter, and a grid of card tiles — one tile per machine, read-only.
  *
  * Everything comes from the read-only backend at /api/plugins/ops (dashboard/plugin_api.py):
@@ -10,8 +11,9 @@
  * writes, the agent does, through `hermes ops`.
  *
  * Shape (S5 section 1):
- *   [ <server> Ops  fleet $3.38/day (estimate) | 1 unpriced | 3 stale  <refresh> [Sync all v0.2.0] ]
- *   [ Cards 7 ]
+ *   [ <server> Ops  v0.1.0                                          [Sync all v0.2.0] ]
+ *   [ Cards 7                                              <refresh> [+ New instance] ]
+ *   [ You don't run the cards ... fleet $3.38/day (estimate) | 1 unpriced   Got it     ]
  *   [ All 7 | Drafted 1 | Running 4 | Stopped 1 | Destroyed 1 ]   [funnel]
  *   [ tile ][ tile ][ tile ] ...
  *
@@ -546,6 +548,27 @@ function isCloseKey(key) {
   return key === "Escape"
 }
 
+/** The notes banner (S5 section 1): what the owner needs to know before reading the page. */
+const BANNER_TEXT = "You don't run the cards. The agent does: it creates and updates them with" +
+  " `hermes ops` (skill: using-ops), and this page only shows what it recorded. Drafted: planned," +
+  " not seen yet. Running and Stopped: as last observed. Destroyed: kept for history. Costs are" +
+  " estimates from the stored rates."
+
+/** The New instance dialog (S5 section 3b): it teaches the command, it creates nothing. */
+const NEW_INSTANCE = {
+  title: "New instance",
+  intro: "The page does not create cards. Ask the agent, or run this in a terminal:",
+  command: "hermes ops add <name> --type ec2|droplet --account <profile> --region <region>" +
+    " [--purpose \"<text>\"]",
+  hint: "The agent knows this from the using-ops skill. Afterwards `hermes ops observe` records" +
+    " what the cloud shows."
+}
+
+/** The version chip after the title: `v` + the plugin version. */
+function versionLabel(version) {
+  return "v" + version
+}
+
 export const dialogModel = {
   DASH,
   EMPTY,
@@ -555,7 +578,10 @@ export const dialogModel = {
   logFooter,
   factRows,
   dialogTitle,
-  isCloseKey
+  isCloseKey,
+  BANNER_TEXT,
+  NEW_INSTANCE,
+  versionLabel
 }
 // ===== end dialog model =====
 
@@ -606,33 +632,86 @@ const RESTART_HINT = "If this page was just updated, quit and reopen Hermes:" +
   " the plugin API is read at startup."
 
 /**
- * The page header band (S5 section 1): title, fleet summary, Refresh, reserved `Sync all`.
- * Contributed to WORKSPACE_PAGE_HEADER_AREA so it rides the app's own header row.
+ * The page header band (S5 section 1): title, the plugin version chip, reserved `Sync all`.
+ * Contributed to WORKSPACE_PAGE_HEADER_AREA so it rides the app's own header row, which is
+ * small and clips text: nothing long lives here (the fleet cost is in the notes banner).
  */
-function HeaderBand({ payload, onRefresh }) {
-  const parts = payload && payload.summary ? core.fleetParts(payload.summary) : null
+function HeaderBand() {
   return h(Contribute, { area: WORKSPACE_PAGE_HEADER_AREA, id: "ops:header" },
     h("div", { "data-testid": "header-band", className: "flex items-center gap-3" },
       h(Codicon, { name: "server", size: "0.95rem" }),
       h("span", { "data-testid": "header-title", className: "text-xs font-semibold" }, "Ops"),
-      parts
-        ? h("span", {
-          "data-testid": "fleet-summary",
-          "data-parts": parts.join(" | "),
-          style: { fontSize: 11.5, color: UI.tertiary, fontVariantNumeric: "tabular-nums" }
-        }, parts.join("  |  "))
-        : h("span", { "data-testid": "fleet-summary", "data-parts": "", style: mutedText }, "no data"),
+      h("span", {
+        "data-testid": "version-chip",
+        style: {
+          borderRadius: 999, background: UI.chip, padding: "1px 7px", fontSize: 10.5,
+          color: UI.quaternary, whiteSpace: "nowrap"
+        }
+      }, dialogModel.versionLabel(core.VERSION)),
       h("span", { className: "ml-auto flex items-center gap-2" },
-        h(Button, {
-          size: "xs",
-          variant: "ghost",
-          "data-testid": "refresh",
-          "aria-label": "Refresh",
-          title: "Refresh",
-          className: "gap-1 text-xs",
-          onClick: onRefresh
-        }, h(Codicon, { name: "refresh", size: "0.8rem" })),
         h(ReservedButton, { item: core.RESERVED.header[0] }))))
+}
+
+/**
+ * The Cards row (S5 section 1): the tab strip on the left; at the right end Refresh, then the
+ * blue New instance button, like the kanban board's New task.
+ */
+function CardsRow({ count, onRefresh, onNew }) {
+  return h("div", {
+    "data-testid": "cards-row",
+    style: { display: "flex", alignItems: "center", gap: 8 }
+  },
+    h(TabStrip, { count }),
+    h("span", { style: { marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 } },
+      h(Button, {
+        size: "xs",
+        variant: "ghost",
+        "data-testid": "refresh",
+        "aria-label": "Refresh",
+        title: "Refresh",
+        className: "gap-1 text-xs",
+        onClick: onRefresh
+      }, h(Codicon, { name: "refresh", size: "0.8rem" })),
+      h(Button, {
+        size: "sm",
+        variant: "default",
+        "data-testid": "new-instance",
+        className: "gap-1.5",
+        onClick: onNew
+      }, h(Codicon, { name: "add", size: "0.8rem" }),
+      h("span", { className: "whitespace-nowrap" }, dialogModel.NEW_INSTANCE.title))))
+}
+
+/**
+ * The notes banner (S5 section 1): like the kanban board's "You don't run the cards" note.
+ * It holds the fleet cost line; `Got it` hides it for the open session (no storage).
+ */
+function NotesBanner({ payload, onDismiss }) {
+  const parts = payload && payload.summary ? core.fleetParts(payload.summary) : null
+  return h("div", {
+    "data-testid": "notes-banner",
+    style: {
+      borderRadius: 8, background: UI.chip, padding: "12px 16px", fontSize: 12.5,
+      lineHeight: 1.55, color: UI.text
+    }
+  },
+    h("div", { "data-testid": "notes-text" }, dialogModel.BANNER_TEXT),
+    parts
+      ? h("div", {
+        "data-testid": "fleet-summary",
+        "data-parts": parts.join(" | "),
+        style: { marginTop: 6, fontWeight: 600, fontVariantNumeric: "tabular-nums" }
+      }, parts.join("  |  "))
+      : null,
+    h("button", {
+      type: "button",
+      "data-testid": "banner-dismiss",
+      onClick: onDismiss,
+      style: {
+        marginTop: 6, padding: 0, border: 0, background: "transparent", cursor: "pointer",
+        color: UI.tertiary, fontSize: 12.5, textDecoration: "underline"
+      }
+    }, "Got it"))
 }
 
 /**
@@ -935,14 +1014,9 @@ function CardDialog({ ctx, name, onClose }) {
     return () => { window.removeEventListener("keydown", onKey) }
   }, [onClose])
 
-  // The page's one and only clipboard write (S5 section 3): the command, on the click.
+  // The clipboard write lives in the one shared copyText (S5 sections 3 and 3b).
   const copy = () => {
-    try {
-      if (typeof navigator !== "undefined") navigator.clipboard.writeText(command)
-      setCopied(true)
-    } catch (failure) {
-      setCopied(false)
-    }
+    setCopied(copyText(command))
   }
 
   const nowMs = Date.now()
@@ -1188,6 +1262,100 @@ function CardDialog({ ctx, name, onClose }) {
           : null)))
 }
 
+/**
+ * The page's one and only clipboard write (S5 sections 3 and 3b): both dialogs call it, on a
+ * click, with the command text they show. Returns whether the copy went through.
+ */
+function copyText(text) {
+  try {
+    if (typeof navigator !== "undefined") navigator.clipboard.writeText(text)
+    return true
+  } catch (failure) {
+    return false
+  }
+}
+
+/**
+ * The New instance dialog (S5 section 3b): the add-command template with Copy. It makes no
+ * request and creates nothing; Escape, the close button and a backdrop click close it.
+ */
+function NewInstanceDialog({ onClose }) {
+  const [copied, setCopied] = useState(false)
+  const text = dialogModel.NEW_INSTANCE
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
+    const onKey = (event) => { if (dialogModel.isCloseKey(event.key)) onClose() }
+    window.addEventListener("keydown", onKey)
+    return () => { window.removeEventListener("keydown", onKey) }
+  }, [onClose])
+
+  return h("div", {
+    "data-testid": "new-instance-backdrop",
+    onClick: (event) => { if (event.target === event.currentTarget) onClose() },
+    style: {
+      position: "fixed", inset: 0, zIndex: 60, background: "rgba(0, 0, 0, 0.45)",
+      display: "grid", placeItems: "center", padding: 24
+    }
+  },
+    h("div", {
+      "data-testid": "new-instance-dialog",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "new instance",
+      style: {
+        width: "min(560px, 92vw)", display: "flex", flexDirection: "column",
+        background: "var(--ui-bg-elevated)", border: "1px solid " + UI.stroke, borderRadius: 10,
+        boxShadow: "0 24px 60px rgba(0, 0, 0, 0.35)", overflow: "hidden"
+      }
+    },
+      h("div", {
+        style: {
+          display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
+          borderBottom: "1px solid " + UI.stroke
+        }
+      },
+        h("span", {
+          "data-testid": "new-instance-title",
+          style: { fontSize: 13, fontWeight: 600 }
+        }, text.title),
+        h("button", {
+          type: "button",
+          "data-testid": "new-instance-close",
+          "aria-label": "close new instance",
+          onClick: onClose,
+          style: {
+            marginLeft: "auto", display: "grid", placeItems: "center", width: 26, height: 26,
+            borderRadius: 4, border: 0, background: "transparent", color: UI.tertiary,
+            cursor: "pointer"
+          }
+        }, h(Codicon, { name: "close", size: "0.9rem" }))),
+      h("div", { style: { padding: "18px 22px 22px" } },
+        h("div", { "data-testid": "new-instance-intro", style: { fontSize: 13, marginBottom: 10 } }, text.intro),
+        h("div", {
+          style: {
+            display: "flex", alignItems: "center", gap: 8, border: "1px solid " + UI.stroke,
+            borderRadius: 6, padding: "8px 10px", background: "var(--ui-bg-tertiary)"
+          }
+        },
+          h("code", {
+            "data-testid": "new-instance-command",
+            style: { ...mono, fontSize: 11.5, flex: 1, wordBreak: "break-word" }
+          }, text.command),
+          h("button", {
+            type: "button",
+            "data-testid": "new-instance-copy",
+            "aria-label": "copy command",
+            title: "Copy command",
+            onClick: () => setCopied(copyText(text.command)),
+            style: {
+              display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
+              borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
+            }
+          }, h(Codicon, { name: copied ? "check" : "copy", size: "0.8rem" }))),
+        h("div", { "data-testid": "new-instance-hint", style: { ...mutedText, marginTop: 10 } }, text.hint))))
+}
+
 /** The page: one payload, one nav state, no writes. */
 function OpsPage({ ctx }) {
   const [nav, setNav] = useState(core.initialNav)
@@ -1195,6 +1363,9 @@ function OpsPage({ ctx }) {
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState("")
   const [loadedAt, setLoadedAt] = useState(null)
+  // Session-only UI state (no storage allowed): the notes banner and the New instance dialog.
+  const [bannerHidden, setBannerHidden] = useState(false)
+  const [creating, setCreating] = useState(false)
   // One stable per-instance cell (no useRef in the import set): `alive` is false once the
   // page unmounts, so a late answer cannot set state on a dead component.
   const [life] = useState(() => ({ alive: true }))
@@ -1292,10 +1463,17 @@ function OpsPage({ ctx }) {
     "data-selected": nav.selected || "",
     className: "relative flex h-full min-h-0 flex-col"
   },
-    h(HeaderBand, { payload, onRefresh: load }),
+    h(HeaderBand, null),
 
     h("div", { className: "flex min-h-0 flex-1 flex-col gap-2 px-3 pb-2 pt-4" },
-      h(TabStrip, { count: cards ? cards.length : 0 }),
+      h(CardsRow, {
+        count: cards ? cards.length : 0,
+        onRefresh: load,
+        onNew: () => setCreating(true)
+      }),
+      bannerHidden
+        ? null
+        : h(NotesBanner, { payload, onDismiss: () => setBannerHidden(true) }),
       h("div", { className: "flex flex-wrap items-center gap-2" },
         h(StatusChips, {
           counts,
@@ -1317,6 +1495,10 @@ function OpsPage({ ctx }) {
 
     nav.selected
       ? h(CardDialog, { ctx, name: nav.selected, onClose: () => dispatch({ type: "close" }) })
+      : null,
+
+    creating
+      ? h(NewInstanceDialog, { onClose: () => setCreating(false) })
       : null)
 }
 

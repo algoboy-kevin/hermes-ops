@@ -260,3 +260,28 @@ test("test_incarnations_use_the_open_row_and_the_latest_start", () => {
   assert.equal(value([two[0]]), "1 \u00b7 none open \u00b7 started 2026-11-26T08:00:00Z")
   assert.equal(value([]), "0")
 })
+
+// ------------------------------------------------------------- OPS-17 banner, dialog, version
+test("test_banner_text_says_the_agent_runs_the_cards_and_names_the_four_states", () => {
+  const text = dialogModel.BANNER_TEXT
+  assert.ok(text.startsWith("You don't run the cards."), text)
+  for (const needle of ["hermes ops", "using-ops", "Drafted:", "Running and Stopped:",
+    "Destroyed:", "estimates from the stored rates"]) {
+    assert.ok(text.includes(needle), "the banner lost " + needle)
+  }
+})
+
+test("test_new_instance_text_is_the_add_template_and_creates_nothing", () => {
+  const text = dialogModel.NEW_INSTANCE
+  assert.equal(text.title, "New instance")
+  assert.equal(text.intro, "The page does not create cards. Ask the agent, or run this in a terminal:")
+  assert.equal(text.command,
+    "hermes ops add <name> --type ec2|droplet --account <profile> --region <region>" +
+    " [--purpose \"<text>\"]")
+  assert.ok(text.hint.includes("using-ops") && text.hint.includes("hermes ops observe"), text.hint)
+})
+
+test("test_version_label_is_v_plus_the_version", () => {
+  assert.equal(dialogModel.versionLabel("0.1.0"), "v0.1.0")
+  assert.equal(dialogModel.versionLabel("0.0.0"), "v0.0.0")
+})

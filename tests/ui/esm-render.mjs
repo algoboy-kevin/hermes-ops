@@ -1338,6 +1338,121 @@ route = registered.find((contribution) => contribution.area === "routes")
   noRenderErrors("D9")
 }
 
+// ================================ E1 OPS-17: header, cards row, notes banner, New instance
+{
+  await open({})
+  const header = one("header-band")
+  check(Boolean(header), "E1: the header band renders")
+  const inHeader = (id) => within(header, id)
+  check(inHeader("header-title").length === 1 && text(inHeader("header-title")[0]).trim() === "Ops",
+    "E1: the header band holds the title Ops")
+  const chipNode = inHeader("version-chip")[0]
+  check(Boolean(chipNode) && text(chipNode).trim() === "v" + core.VERSION,
+    "E1: the version chip reads v + the plugin version (got " + JSON.stringify(chipNode && text(chipNode)) + ")")
+  const order = flatten(header).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
+  check(order.indexOf("header-title") < order.indexOf("version-chip") &&
+    order.indexOf("version-chip") < order.indexOf("reserved-control"),
+    "E1: the header order is title, version chip, Sync all (got " + JSON.stringify(order) + ")")
+  check(inHeader("fleet-summary").length === 0 && inHeader("refresh").length === 0 &&
+    inHeader("new-instance").length === 0,
+    "E1: the header band holds no fleet line, no Refresh and no New instance")
+  check(inHeader("reserved-control").length === 1, "E1: Sync all stays in the header band")
+
+  const row = one("cards-row")
+  check(Boolean(row), "E1: the Cards row renders")
+  const rowIds = flatten(row).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
+  check(rowIds.indexOf("tab-strip") >= 0 && rowIds.indexOf("tab-strip") < rowIds.indexOf("refresh") &&
+    rowIds.indexOf("refresh") + 1 === rowIds.indexOf("new-instance"),
+    "E1: the row is tab strip, Refresh, New instance, in that order (got " + JSON.stringify(rowIds) + ")")
+  const newProps = propsAt("new-instance")
+  check(newProps.variant === "default" && text(one("new-instance")).includes("New instance"),
+    "E1: New instance is the default (blue) button with its label (got " + JSON.stringify(newProps.variant) + ")")
+  check(flatten(one("new-instance")).some((node) => node.props && node.props["data-icon"] === "add"),
+    "E1: New instance carries the plus icon")
+  check(String((one("cards-row").props.style || {}).display) === "flex" &&
+    (flatten(one("cards-row")).find((node) => node.props && node.props.style &&
+      node.props.style.marginLeft === "auto") !== undefined),
+    "E1: Refresh and New instance sit at the right end of the row (margin-left auto)")
+
+  const banner = one("notes-banner")
+  check(Boolean(banner), "E1: the notes banner renders")
+  check(text(one("notes-text")) === dialogModel.BANNER_TEXT && text(one("notes-text")).includes("You don't run the cards"),
+    "E1: the banner says the agent runs the cards")
+  const fleet = within(banner, "fleet-summary")
+  check(fleet.length === 1 && fleet[0].props["data-parts"] === core.fleetParts(CARDS.summary).join(" | "),
+    "E1: the fleet line is inside the banner (data-parts " + JSON.stringify(fleet[0] && fleet[0].props["data-parts"]) + ")")
+  check(text(fleet[0]).includes("fleet $") && text(fleet[0]).includes("unpriced"),
+    "E1: the fleet line shows the cost and the unpriced count (got " + JSON.stringify(text(fleet[0])) + ")")
+  const before = calls().length
+  await click("banner-dismiss", "Got it")
+  check(one("notes-banner") === undefined && one("fleet-summary") === undefined,
+    "E1: Got it hides the banner and the fleet line")
+  check(calls().length === before, "E1: Got it made no request")
+  check(tiles().length === 7 && one("cards-row") !== undefined, "E1: the rest of the page stays")
+  await click("refresh", "refresh after Got it")
+  check(one("notes-banner") === undefined, "E1: a Refresh does not bring the banner back")
+  noRenderErrors("E1")
+
+  await open({})
+  check(one("notes-banner") !== undefined, "E1: a fresh open shows the banner again (session-only hide)")
+  noRenderErrors("E1 reopen")
+}
+
+{
+  await open({ cardsPayload: EMPTY })
+  check(one("notes-banner") !== undefined && one("new-instance") !== undefined,
+    "E2: the banner and New instance render over an empty store")
+  check(text(one("fleet-summary")).includes("$0.00"), "E2: the empty store shows the fleet $0.00 line")
+  noRenderErrors("E2")
+}
+
+{
+  await open({})
+  check(one("new-instance-dialog") === undefined, "E3: no New instance dialog before the click")
+  const before = calls().length
+  await click("new-instance", "New instance")
+  check(one("new-instance-dialog") !== undefined, "E3: New instance opens the dialog")
+  check(text(one("new-instance-title")).trim() === "New instance", "E3: the dialog title")
+  check(text(one("new-instance-intro")) === dialogModel.NEW_INSTANCE.intro &&
+    text(one("new-instance-intro")).includes("does not create cards"),
+    "E3: the dialog says the page does not create cards")
+  check(text(one("new-instance-command")) === dialogModel.NEW_INSTANCE.command &&
+    text(one("new-instance-command")).startsWith("hermes ops add <name> --type ec2|droplet"),
+    "E3: the dialog shows the hermes ops add template (got " + JSON.stringify(text(one("new-instance-command"))) + ")")
+  check(calls().length === before, "E3: opening the dialog made no request (got " + (calls().length - before) + ")")
+  check(writes().length === 0, "E3: nothing in the dialog is a write")
+
+  check(clipboardWrites.length === 0, "E4: nothing was copied yet")
+  const iconOf = () => {
+    const found = flatten(one("new-instance-copy")).find((node) => node.props && node.props["data-icon"])
+    return found ? found.props["data-icon"] : ""
+  }
+  check(iconOf() === "copy", "E4: the copy button starts as the copy icon")
+  await click("new-instance-copy", "copy the template")
+  check(clipboardWrites.length === 1 && clipboardWrites[0] === dialogModel.NEW_INSTANCE.command,
+    "E4: Copy wrote exactly the template, once (got " + JSON.stringify(clipboardWrites) + ")")
+  check(iconOf() === "check", "E4: after Copy the icon is check")
+  check(calls().length === before, "E4: Copy made no request")
+
+  await click("new-instance-close", "close button")
+  check(one("new-instance-dialog") === undefined, "E5: the close button closes it")
+  await click("new-instance", "New instance again")
+  await keydown("Escape", "Escape")
+  check(one("new-instance-dialog") === undefined, "E5: Escape closes it")
+  await click("new-instance", "New instance a third time")
+  const backdrop = one("new-instance-backdrop")
+  const inner = one("new-instance-dialog")
+  backdrop.props.onClick({ target: inner, currentTarget: backdrop, stopPropagation() {} })
+  await settle()
+  check(one("new-instance-dialog") !== undefined, "E5: a click inside the dialog does not close it")
+  backdrop.props.onClick({ target: backdrop, currentTarget: backdrop, stopPropagation() {} })
+  await settle()
+  check(one("new-instance-dialog") === undefined, "E5: a click on the backdrop itself closes it")
+  check(one("card-dialog") === undefined, "E5: the card dialog never opened")
+  check(clipboardWrites.length === 1, "E5: closing wrote nothing to the clipboard")
+  noRenderErrors("E3-E5")
+}
+
 // ==================================================== R13 read-only walk, R14 no errors
 {
   check(recorded.length > 0, "R13: the walk recorded requests")

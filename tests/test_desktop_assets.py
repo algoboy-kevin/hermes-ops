@@ -194,9 +194,9 @@ def test_core_section_is_byte_identical_to_part_a() -> None:
 def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:
     """S5 section 5: refetch on focus and on Refresh, never on a timer.
 
-    The card dialog's Copy button is the one clipboard write the page may make (S5
-    section 3): `navigator.clipboard` may appear ONLY as the single call
-    `navigator.clipboard.writeText(`, exactly once, inside `function CardDialog`.
+    The dialogs' Copy buttons are the only clipboard writes the page may make (S5 sections 3
+    and 3b), and both go through ONE function: `navigator.clipboard` may appear ONLY as the
+    single call `navigator.clipboard.writeText(`, exactly once, inside `function copyText`.
     """
     text = without_comments(source())
     found = [
@@ -207,19 +207,23 @@ def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> Non
     assert found == [], f"desktop/plugin.js reaches for {found} outside a comment"
 
     assert text.count("navigator.clipboard") == 1, (
-        "navigator.clipboard may appear exactly once — the dialog's Copy call — found "
+        "navigator.clipboard may appear exactly once — inside copyText — found "
         f"{text.count('navigator.clipboard')}"
     )
     assert text.count("navigator.clipboard.writeText(") == 1, (
         "the one clipboard use must be the call `navigator.clipboard.writeText(`"
     )
 
-    start = text.find("function CardDialog")
-    assert start != -1, "desktop/plugin.js must define `function CardDialog`"
-    after = text.find("\nfunction ", start + len("function CardDialog"))
+    start = text.find("function copyText")
+    assert start != -1, "desktop/plugin.js must define `function copyText`"
+    after = text.find("\nfunction ", start + len("function copyText"))
     segment = text[start:] if after == -1 else text[start:after]
     assert "navigator.clipboard.writeText(" in segment, (
-        "the one clipboard write must live inside `function CardDialog`"
+        "the one clipboard write must live inside `function copyText`"
+    )
+    assert text.count("copyText(") == 3, (
+        "copyText is defined once and called by exactly the two dialogs (CardDialog and "
+        f"NewInstanceDialog); found {text.count('copyText(')} occurrences of `copyText(`"
     )
 
 
