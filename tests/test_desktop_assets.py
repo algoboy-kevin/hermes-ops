@@ -168,9 +168,11 @@ def test_core_section_is_pure() -> None:
 
 #: OPS-14 part B added the page components BELOW the core. The core is part A's
 #: contract, pinned here byte for byte: the digest is of the text between the two
-#: markers (inclusive) of the file AS COMMITTED in def6106, computed with
-#: `git show def6106:desktop/plugin.js` — never from the working file.
-CORE_SHA256 = "b99c987f43d28db5a8cf59d23f5b4fc1daacbd351f3285a0a52b0f6d09303f24"
+#: markers (inclusive). Re-pinned once, on the owner's 2026-11-27 review of the installed page
+#: (OPS-17): `RESERVED.header` (the header's Sync all) was removed and `EMPTY_TEXT` lost its
+#: duplicate "No cards yet." and its backticks; the diff against def6106 is exactly those two
+#: hunks. Any other core change must fail this test.
+CORE_SHA256 = "ec575c03fc69152e68021ae8e5d9df942effa156465f4fde8ade587b2f95cf8e"
 
 
 def core_bytes(text: str) -> bytes:

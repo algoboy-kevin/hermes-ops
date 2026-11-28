@@ -285,3 +285,12 @@ test("test_version_label_is_v_plus_the_version", () => {
   assert.equal(dialogModel.versionLabel("0.1.0"), "v0.1.0")
   assert.equal(dialogModel.versionLabel("0.0.0"), "v0.0.0")
 })
+
+test("test_plain_text_strings_carry_no_markdown_backticks", () => {
+  // The banner, the New instance dialog and the empty state are rendered as plain text, so a
+  // backtick would show literally (owner's screenshot, 2026-11-27).
+  for (const text of [dialogModel.BANNER_TEXT, dialogModel.NEW_INSTANCE.intro,
+    dialogModel.NEW_INSTANCE.command, dialogModel.NEW_INSTANCE.hint]) {
+    assert.ok(!text.includes("`"), text)
+  }
+})

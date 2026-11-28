@@ -1,8 +1,8 @@
 /*
  * ops — desktop page (plain ESM, loaded uncompiled by Hermes Desktop).
  *
- * One page for the cloud machines you keep: a header band with the title, the plugin version
- * and the reserved `Sync all` control, a Cards row with Refresh and the blue New instance
+ * One page for the cloud machines you keep: a header band with the title and the plugin version,
+ * a Cards row with the one sync (refresh) icon and the blue New instance
  * button, a notes banner holding the fleet estimate, the status chips with their tallies,
  * a funnel filter, and a grid of card tiles — one tile per machine, read-only.
  *
@@ -11,8 +11,8 @@
  * writes, the agent does, through `hermes ops`.
  *
  * Shape (S5 section 1):
- *   [ <server> Ops  v0.1.0                                          [Sync all v0.2.0] ]
- *   [ Cards 7                                              <refresh> [+ New instance] ]
+ *   [ <server> Ops  v0.1.0 ]
+ *   [ Cards 7                                              <sync> [+ New instance] ]
  *   [ You don't run the cards ... fleet $3.38/day (estimate) | 1 unpriced   Got it     ]
  *   [ All 7 | Drafted 1 | Running 4 | Stopped 1 | Destroyed 1 ]   [funnel]
  *   [ tile ][ tile ][ tile ] ...
@@ -237,9 +237,6 @@ function tileModel(card) {
  * by accident.
  */
 const RESERVED = Object.freeze({
-  header: Object.freeze([
-    Object.freeze({ id: "sync-all", label: "Sync all", icon: "sync", requirement: "R6", where: "header" })
-  ]),
   dialog: Object.freeze([
     Object.freeze({ id: "sync", label: "Sync", icon: "sync", requirement: "R6" }),
     Object.freeze({ id: "check", label: "Check", icon: "pulse", requirement: "R11" }),
@@ -253,9 +250,10 @@ const RESERVED = Object.freeze({
 const RESERVED_TOOLTIP = "Available in v0.2.0"
 const RESERVED_BADGE = "v0.2.0"
 
-/** S5 section 1: the sentence the page shows when the store holds no card. */
-const EMPTY_TEXT = "No cards yet. The agent creates them with `hermes ops add <name>" +
-  " --type ec2|droplet --account <profile> --region <region>` (skill: using-ops)."
+/** S5 section 1: the sentence under the "No cards yet" title when the store holds no card.
+ *  Plain text: the empty-state frame does not render markdown, so no backticks. */
+const EMPTY_TEXT = "The agent creates them with: hermes ops add <name>" +
+  " --type ec2|droplet --account <profile> --region <region> (skill: using-ops)."
 
 //: refetch on focus once the data is older than this (S5 section 5); no timers
 const STALE_REFETCH_MS = 30000
@@ -550,7 +548,7 @@ function isCloseKey(key) {
 
 /** The notes banner (S5 section 1): what the owner needs to know before reading the page. */
 const BANNER_TEXT = "You don't run the cards. The agent does: it creates and updates them with" +
-  " `hermes ops` (skill: using-ops), and this page only shows what it recorded. Drafted: planned," +
+  " hermes ops (skill: using-ops), and this page only shows what it recorded. Drafted: planned," +
   " not seen yet. Running and Stopped: as last observed. Destroyed: kept for history. Costs are" +
   " estimates from the stored rates."
 
@@ -560,7 +558,7 @@ const NEW_INSTANCE = {
   intro: "The page does not create cards. Ask the agent, or run this in a terminal:",
   command: "hermes ops add <name> --type ec2|droplet --account <profile> --region <region>" +
     " [--purpose \"<text>\"]",
-  hint: "The agent knows this from the using-ops skill. Afterwards `hermes ops observe` records" +
+  hint: "The agent knows this from the using-ops skill. Afterwards hermes ops observe records" +
     " what the cloud shows."
 }
 
@@ -632,9 +630,10 @@ const RESTART_HINT = "If this page was just updated, quit and reopen Hermes:" +
   " the plugin API is read at startup."
 
 /**
- * The page header band (S5 section 1): title, the plugin version chip, reserved `Sync all`.
+ * The page header band (S5 section 1): the title and the plugin version chip, nothing else.
  * Contributed to WORKSPACE_PAGE_HEADER_AREA so it rides the app's own header row, which is
- * small and clips text: nothing long lives here (the fleet cost is in the notes banner).
+ * small and clips text: nothing long lives here (the fleet cost is in the notes banner). The
+ * one sync control is the icon left of New instance, so there is no second one up here.
  */
 function HeaderBand() {
   return h(Contribute, { area: WORKSPACE_PAGE_HEADER_AREA, id: "ops:header" },
@@ -647,9 +646,7 @@ function HeaderBand() {
           borderRadius: 999, background: UI.chip, padding: "1px 7px", fontSize: 10.5,
           color: UI.quaternary, whiteSpace: "nowrap"
         }
-      }, dialogModel.versionLabel(core.VERSION)),
-      h("span", { className: "ml-auto flex items-center gap-2" },
-        h(ReservedButton, { item: core.RESERVED.header[0] }))))
+      }, dialogModel.versionLabel(core.VERSION))))
 }
 
 /**
@@ -668,7 +665,7 @@ function CardsRow({ count, onRefresh, onNew }) {
         variant: "ghost",
         "data-testid": "refresh",
         "aria-label": "Refresh",
-        title: "Refresh",
+        title: "Refresh the cards (syncing with the cloud arrives in v0.2.0)",
         className: "gap-1 text-xs",
         onClick: onRefresh
       }, h(Codicon, { name: "refresh", size: "0.8rem" })),

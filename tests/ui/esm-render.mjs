@@ -891,22 +891,16 @@ route = registered.find((contribution) => contribution.area === "routes")
 {
   await open({})
   const reserved = byId("reserved-control")
-  check(reserved.length === 1, "R11: the page carries exactly one reserved control (got " + reserved.length + ")")
-  for (const node of reserved) {
-    const props = node.props
-    check(props.disabled === true, "R11: " + props["data-id"] + " is disabled")
-    check(props["aria-disabled"] === "true", "R11: " + props["data-id"] + " carries aria-disabled")
-    check(props.type === "button", "R11: " + props["data-id"] + " is type=button")
-    check(props.title === "Available in v0.2.0", "R11: " + props["data-id"] + " carries the tooltip")
-    check(text(node).includes("v0.2.0"), "R11: " + props["data-id"] + " carries the v0.2.0 badge")
-    const handlers = Object.keys(props).filter((key) => key.startsWith("on") && typeof props[key] === "function")
-    check(handlers.length === 0, "R11: " + props["data-id"] + " has no handler (found " + JSON.stringify(handlers) + ")")
-  }
-  const only = reserved[0] || { props: {} }
-  check(only.props["data-id"] === "sync-all", "R11: the header reserved control is sync-all")
-  check(only.props["data-requirement"] === "R6", "R11: sync-all serves R6")
-  check(Number((only.props.style || {}).opacity) === 0.6, "R11: the reserved control is muted")
-  check((only.props.style || {}).cursor === "not-allowed", "R11: the reserved control shows the not-allowed cursor")
+  check(reserved.length === 0, "R11: the page itself carries no reserved control, only the dialog does (got " + reserved.length + ")")
+  check(byId("reserved-badge").length === 0, "R11: no v0.2.0 badge on the page, so the version chip is the only version badge")
+  check(byId("version-chip").length === 1, "R11: exactly one version chip")
+  const syncish = all((node) => {
+    const props = propsOf(node)
+    return props && /sync|refresh/i.test(String(props["data-testid"] || "") + String(props["aria-label"] || ""))
+  })
+  check(syncish.length === 1 && syncish[0].props["data-testid"] === "refresh",
+    "R11: exactly one sync control on the page, the refresh icon (got " + JSON.stringify(syncish.map((node) => node.props["data-testid"])) + ")")
+  check(String(propsAt("refresh").title).includes("v0.2.0"), "R11: the sync icon's tooltip says cloud syncing arrives in v0.2.0")
   noRenderErrors("R11")
 }
 
@@ -1185,8 +1179,8 @@ route = registered.find((contribution) => contribution.area === "routes")
     "D6: the actions hint (got " + JSON.stringify(text(one("actions-hint"))) + ")")
   const inDialog = new Set(flatten(one("card-dialog")))
   const outside = byId("reserved-control").filter((node) => !inDialog.has(node))
-  check(outside.length === 1 && outside[0].props["data-id"] === "sync-all",
-    "D6: the header's Sync all is the only reserved control outside the dialog (got " +
+  check(outside.length === 0,
+    "D6: every reserved control is inside the dialog; the page has none outside it (got " +
     JSON.stringify(outside.map((node) => node.props["data-id"])) + ")")
   noRenderErrors("D6")
 }
@@ -1350,13 +1344,12 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(Boolean(chipNode) && text(chipNode).trim() === "v" + core.VERSION,
     "E1: the version chip reads v + the plugin version (got " + JSON.stringify(chipNode && text(chipNode)) + ")")
   const order = flatten(header).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
-  check(order.indexOf("header-title") < order.indexOf("version-chip") &&
-    order.indexOf("version-chip") < order.indexOf("reserved-control"),
-    "E1: the header order is title, version chip, Sync all (got " + JSON.stringify(order) + ")")
+  check(order.indexOf("header-title") < order.indexOf("version-chip"),
+    "E1: the header order is title, then version chip (got " + JSON.stringify(order) + ")")
   check(inHeader("fleet-summary").length === 0 && inHeader("refresh").length === 0 &&
     inHeader("new-instance").length === 0,
     "E1: the header band holds no fleet line, no Refresh and no New instance")
-  check(inHeader("reserved-control").length === 1, "E1: Sync all stays in the header band")
+  check(inHeader("reserved-control").length === 0, "E1: no Sync all in the header band: there is one sync icon, in the Cards row")
 
   const row = one("cards-row")
   check(Boolean(row), "E1: the Cards row renders")

@@ -279,9 +279,8 @@ test("test_tile_model", () => {
 // ------------------------------------------------------------ reserved table
 test("test_reserved_table", () => {
   const { RESERVED } = core
-  assert.equal(RESERVED.header.length, 1)
-  assert.equal(RESERVED.header[0].id, "sync-all")
-  assert.equal(RESERVED.header[0].label, "Sync all")
+  assert.equal(RESERVED.header, undefined, "no reserved control lives in the header band any more")
+  assert.deepEqual(Object.keys(RESERVED), ["dialog"])
   assert.deepEqual(RESERVED.dialog.map((entry) => entry.id),
     ["sync", "check", "ssh", "tunnel", "start", "stop"])
   assert.deepEqual(RESERVED.dialog.map((entry) => entry.requirement),
@@ -290,7 +289,7 @@ test("test_reserved_table", () => {
     ["Sync", "Check", "SSH", "Tunnel", "Start", "Stop"])
   assert.deepEqual(RESERVED.dialog.map((entry) => entry.icon),
     ["sync", "pulse", "terminal", "plug", "play", "debug-stop"])
-  for (const entry of [...RESERVED.header, ...RESERVED.dialog]) {
+  for (const entry of RESERVED.dialog) {
     for (const key of ["label", "icon", "requirement"]) {
       assert.equal(typeof entry[key], "string", `${entry.id}.${key}`)
       assert.ok(entry[key].length > 0, `${entry.id}.${key}`)
@@ -299,7 +298,6 @@ test("test_reserved_table", () => {
   assert.equal(core.RESERVED_TOOLTIP, "Available in v0.2.0")
   assert.equal(core.RESERVED_BADGE, "v0.2.0")
   assert.ok(Object.isFrozen(RESERVED))
-  assert.ok(Object.isFrozen(RESERVED.header))
   assert.ok(Object.isFrozen(RESERVED.dialog))
 })
 
@@ -389,6 +387,10 @@ test("test_empty_text_names_the_cli_and_the_skill", () => {
   assert.ok(core.EMPTY_TEXT.includes("hermes ops add"))
   assert.ok(core.EMPTY_TEXT.includes("using-ops"))
   assert.ok(core.EMPTY_TEXT.includes("--type ec2|droplet"))
+  // The empty-state frame prints plain text under its own "No cards yet" title: no markdown
+  // backticks and no second "No cards yet" (owner's screenshot, 2026-11-27).
+  assert.ok(!core.EMPTY_TEXT.includes("`"), core.EMPTY_TEXT)
+  assert.ok(!core.EMPTY_TEXT.startsWith("No cards yet"), core.EMPTY_TEXT)
 })
 
 test("test_paths", () => {
