@@ -29,6 +29,19 @@ class SpawnError(Exception):
         self.kind = kind
 
 
+def run_interactive(argv) -> int:
+    """Run ARGV with the caller's own stdio; answer its return code (OPS-9).
+
+    No capture and no deadline: this is a terminal handed over to ssh, so the user
+    reads ssh's own prompts and messages. Only a missing binary is describable.
+    """
+    try:
+        done = subprocess.run(list(argv), check=False)
+    except FileNotFoundError:
+        raise SpawnError("missing")
+    return done.returncode
+
+
 def run_command(argv, *, timeout) -> Completed:
     """Run ARGV with a deadline; never through a shell, never with inherited stdin."""
     try:

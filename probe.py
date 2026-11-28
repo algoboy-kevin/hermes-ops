@@ -119,10 +119,10 @@ def build_script(card, products) -> str:
 
 
 def target_for(card) -> sshrun.SshTarget:
-    """The ssh target a card names (OPS-9 owns route/tailnet preference)."""
+    """The ssh target a card names: the route wins over the address (OPS-9)."""
     card = card or {}
     return sshrun.SshTarget(
-        host=card.get("address"),
+        host=card.get("route") or card.get("address"),
         port=card.get("ssh_port") or 22,
         user=card.get("login_user"),
         key_pointer=card.get("key_pointer"),

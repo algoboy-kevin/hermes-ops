@@ -54,13 +54,18 @@ class SshRunner:
     def run(self, target, command, *, timeout=CALL_TIMEOUT_S) -> SshResult:
         raise NotImplementedError("SshRunner.run")
 
+    def interactive(self, argv) -> int:
+        """Hand the terminal to this argv and answer its return code (OPS-9)."""
+        raise NotImplementedError("SshRunner.interactive")
+
 
 class StubSsh(SshRunner):
     """A runner that answers from a dict of exact command strings: what tests use."""
 
-    def __init__(self, script=None, error=None):
+    def __init__(self, script=None, error=None, interactive_rc=0):
         self.script: Dict[str, SshResult] = dict(script or {})
         self.error = error
+        self.interactive_rc = interactive_rc
         self.calls: List[tuple] = []
 
     def run(self, target, command, *, timeout=CALL_TIMEOUT_S) -> SshResult:
@@ -72,12 +77,27 @@ class StubSsh(SshRunner):
             return scripted
         return SshResult(127, "", "stub: no script for " + command)
 
+    def interactive(self, argv) -> int:
+        self.calls.append(("interactive", list(argv)))
+        return self.interactive_rc
 
-def ssh_argv(target, remote_command=None, *, tty=False) -> list:
-    """The exact argv an ssh call uses; `tty` is an interactive hand-over."""
+
+def ssh_argv(target, remote_command=None, *, tty=False, forwards=(), accept_new=False) -> list:
+    """The exact argv an ssh call uses.
+
+    `tty` is an interactive hand-over, `forwards` is one `-L SPEC` per entry with a
+    matching `-N`, and `accept_new` trusts a host's key the first time (OPS-9). The
+    defaults are byte-identical to the argv every earlier caller built.
+    """
     argv = ["ssh", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT_S, "-o", "BatchMode=yes"]
+    if accept_new:
+        argv.extend(["-o", "StrictHostKeyChecking=accept-new"])
     if tty:
         argv.append("-t")
+    if forwards:
+        argv.append("-N")
+        for spec in forwards:
+            argv.extend(["-L", str(spec)])
     argv.extend(["-p", str(target.port)])
     pointer = target.key_pointer
     if pointer and str(pointer).startswith(_KEY_FILE_PREFIXES):
@@ -88,9 +108,10 @@ def ssh_argv(target, remote_command=None, *, tty=False) -> list:
     return argv
 
 
-def ssh_print(target, remote_command=None, *, tty=False) -> str:
+def ssh_print(target, remote_command=None, *, tty=False, forwards=(), accept_new=False) -> str:
     """The argv as ONE copyable shell string (what `--print` prints)."""
-    return shlex.join(ssh_argv(target, remote_command, tty=tty))
+    return shlex.join(ssh_argv(target, remote_command, tty=tty, forwards=forwards,
+                               accept_new=accept_new))
 
 
 # --- the runner registry ---------------------------------------------------------

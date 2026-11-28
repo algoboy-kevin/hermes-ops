@@ -40,8 +40,9 @@ def test_argv_is_sshrun_ssh_argv_byte_for_byte(monkeypatch):
 
     assert len(calls) == 1
     argv, timeout = calls[0]
-    assert argv == sshrun.ssh_argv(TARGET, COMMAND)
+    assert argv == sshrun.ssh_argv(TARGET, COMMAND, accept_new=True)
     assert "BatchMode=yes" in argv
+    assert "StrictHostKeyChecking=accept-new" in argv
     assert argv[0] == "ssh" and argv[-1] == COMMAND
     assert timeout == 17
     assert result == sshrun.SshResult(0, "4\n", "")
@@ -93,3 +94,39 @@ def test_sshreal_module_never_imports_a_process_module_directly():
     text = SSHREAL_SOURCE.read_text(encoding="utf-8")
     assert "subprocess" not in text
     assert "import os" not in text
+
+
+# --- OPS-9: the interactive hand-over ---------------------------------------------
+
+def _record_interactive(monkeypatch, *, rc=0, error=None):
+    calls = []
+
+    def fake(argv):
+        calls.append(list(argv))
+        if error is not None:
+            raise error
+        return rc
+
+    monkeypatch.setattr(spawn, "run_interactive", fake)
+    return calls
+
+
+def test_interactive_hands_the_terminal_to_spawn_and_returns_its_rc(monkeypatch):
+    calls = _record_interactive(monkeypatch, rc=9)
+    argv = sshrun.ssh_argv(TARGET, None, tty=True, accept_new=True)
+    assert sshreal.RealSsh().interactive(argv) == 9
+    assert calls == [argv]
+
+
+def test_interactive_maps_a_spawn_failure_to_an_ssh_error(monkeypatch):
+    _record_interactive(monkeypatch, error=spawn.SpawnError("missing"))
+    with pytest.raises(sshrun.SshError) as excinfo:
+        sshreal.RealSsh().interactive(["ssh", "box"])
+    assert excinfo.value.kind == "missing"
+    assert excinfo.value.message == "ssh not found"
+
+
+def test_interactive_is_looked_up_at_call_time_so_the_test_bomb_applies():
+    with pytest.raises(AssertionError) as excinfo:
+        sshreal.RealSsh().interactive(["ssh", "box"])
+    assert "must not start a process" in str(excinfo.value)

@@ -14,6 +14,7 @@ import pytest
 import spawn
 
 REAL_RUN_COMMAND = spawn.run_command
+REAL_RUN_INTERACTIVE = spawn.run_interactive
 
 
 def test_run_command_calls_subprocess_run_exactly(monkeypatch):
@@ -65,3 +66,31 @@ def test_spawn_is_the_only_module_with_subprocess():
     modules = sorted(path.name for path in root.glob("*.py")
                      if "subprocess" in path.read_text(encoding="utf-8"))
     assert modules == ["spawn.py"], modules
+
+
+# --- OPS-9: the interactive hand-over ---------------------------------------------
+
+def test_run_interactive_inherits_stdio_and_returns_the_returncode(monkeypatch):
+    seen = {}
+
+    def fake(argv, **kwargs):
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        return subprocess.CompletedProcess(argv, 7)
+
+    monkeypatch.setattr(spawn, "run_interactive", REAL_RUN_INTERACTIVE)
+    monkeypatch.setattr(spawn.subprocess, "run", fake)
+    assert spawn.run_interactive(["ssh", "-t", "u@box"]) == 7
+    assert seen["argv"] == ["ssh", "-t", "u@box"]
+    assert seen["kwargs"] == {"check": False}          # stdio inherited, nothing captured
+
+
+def test_run_interactive_maps_a_missing_binary(monkeypatch):
+    def missing(argv, **kwargs):
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(spawn, "run_interactive", REAL_RUN_INTERACTIVE)
+    monkeypatch.setattr(spawn.subprocess, "run", missing)
+    with pytest.raises(spawn.SpawnError) as excinfo:
+        spawn.run_interactive(["ssh", "box"])
+    assert excinfo.value.kind == "missing"

@@ -16,11 +16,16 @@ except ImportError:
 
 
 class RealSsh(sshrun.SshRunner):
-    """Ssh via the system `ssh` binary, never through a shell, never interactive."""
+    """Ssh via the system `ssh` binary, never through a shell.
+
+    The host key is trusted the first time it is seen (`accept_new`): a machine the
+    store has never met must not stop an owner who typed the command, while a key
+    that CHANGED is still refused by ssh itself.
+    """
 
     def run(self, target, command, *, timeout=sshrun.CALL_TIMEOUT_S):
         """Run COMMAND on TARGET; a connection that did not happen raises SshError."""
-        argv = sshrun.ssh_argv(target, command)
+        argv = sshrun.ssh_argv(target, command, accept_new=True)
         try:
             done = spawn.run_command(argv, timeout=timeout)
         except spawn.SpawnError as exc:
@@ -32,3 +37,12 @@ class RealSsh(sshrun.SshRunner):
                 )
             raise sshrun.SshError(exc.kind, "ssh could not be run")
         return sshrun.SshResult(rc=done.rc, stdout=done.stdout, stderr=done.stderr)
+
+    def interactive(self, argv) -> int:
+        """Hand the terminal to ARGV: the rc is ssh's own (OPS-9, no parsing)."""
+        try:
+            return spawn.run_interactive(list(argv))
+        except spawn.SpawnError as exc:
+            if exc.kind == "missing":
+                raise sshrun.SshError("missing", "ssh not found")
+            raise sshrun.SshError(exc.kind, "ssh could not be run")

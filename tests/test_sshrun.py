@@ -129,3 +129,59 @@ def test_conftest_forgets_a_registered_runner_between_tests():
     assert sshrun._runner is None                 # the previous test cached a RealSsh
     sshrun.set_runner(sshrun.StubSsh(script={"nproc": sshrun.SshResult(0, "9\n", "")}))
     assert sshrun.get_runner().run(sshrun.SshTarget(host="box"), "nproc").stdout == "9\n"
+
+
+# --- OPS-9: trust on first use, forward-only sessions, the hand-over ---------------
+
+def test_accept_new_sits_right_after_the_batchmode_option():
+    target = sshrun.SshTarget(host="box")
+    argv = sshrun.ssh_argv(target, accept_new=True)
+    assert argv == [
+        "ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new", "-p", "22", "box",
+    ]
+    assert "StrictHostKeyChecking=accept-new" not in sshrun.ssh_argv(target)
+
+
+def test_forwards_add_dash_n_and_one_dash_l_per_spec_before_the_target():
+    target = sshrun.SshTarget(host="box", port=2222, user="u")
+    argv = sshrun.ssh_argv(target, None, forwards=("8080:localhost:80",),
+                           accept_new=True)
+    assert argv == [
+        "ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new", "-N", "-L", "8080:localhost:80",
+        "-p", "2222", "u@box",
+    ]
+    two = sshrun.ssh_argv(target, None, forwards=("8080:localhost:80", "5432:db:5432"))
+    assert two.count("-L") == 2 and two.count("-N") == 1
+    assert two.index("-N") < two.index("-L") < two.index("u@box")
+    assert sshrun.ssh_argv(target, None) == sshrun.ssh_argv(target, None, forwards=())
+
+
+def test_ssh_print_carries_the_same_two_keywords():
+    target = sshrun.SshTarget(host="box", port=2222)
+    printed = sshrun.ssh_print(target, None, tty=True, accept_new=True)
+    assert shlex.split(printed) == sshrun.ssh_argv(target, None, tty=True, accept_new=True)
+    assert "-N" not in printed
+    tunnel = sshrun.ssh_print(target, None, tty=False, forwards=("8080:db:80",),
+                              accept_new=True)
+    assert shlex.split(tunnel) == sshrun.ssh_argv(
+        target, None, tty=False, forwards=("8080:db:80",), accept_new=True)
+
+
+def test_stub_ssh_interactive_records_the_argv_and_returns_its_rc():
+    stub = sshrun.StubSsh()
+    assert stub.interactive_rc == 0
+    argv = ["ssh", "-o", "BatchMode=yes", "u@box"]
+    assert stub.interactive(argv) == 0
+    assert stub.calls == [("interactive", argv)]
+
+    stub.interactive_rc = 42
+    assert stub.interactive(argv) == 42
+    assert stub.calls[-1] == ("interactive", argv)
+
+
+def test_the_base_runner_refuses_interactive():
+    with pytest.raises(NotImplementedError) as excinfo:
+        sshrun.SshRunner().interactive(["ssh", "box"])
+    assert str(excinfo.value) == "SshRunner.interactive"

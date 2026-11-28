@@ -5,8 +5,9 @@ Every fact, field rule and number comes from `store`, `model`, `cost`, `views` a
 `--dry-run`), formats the text lines or the ONE JSON object and maps a refusal to
 exit 1. `sync` reads clouds, and `start`/`stop` do the same through `lifecycle`,
 only through the registered providers: cli.py itself never spawns a process, opens
-a socket or talks to a provider CLI. The remaining eight verbs of S4 are loud
-stubs that say so and exit 2.
+a socket or talks to a provider CLI. `ssh`/`run`/`tunnel` build one argv and hand
+it to the registered ssh runner (spawn.py, reached only through sshreal.py). The
+remaining four verbs of S4 are loud stubs that say so and exit 2.
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import (cloud, cost, lifecycle, model, plan, probe, providers, sshrun, store,
-                   syncer, views)
+    from . import (access, cloud, cost, lifecycle, model, plan, probe, providers, sshrun,
+                   store, syncer, views)
 except ImportError:
+    import access  # type: ignore[no-redef]
     import cloud  # type: ignore[no-redef]
     import cost  # type: ignore[no-redef]
     import lifecycle  # type: ignore[no-redef]
@@ -45,15 +47,21 @@ EXIT_USAGE = 2
 NOT_IMPLEMENTED_EXIT = EXIT_USAGE
 
 STUB_VERBS = (
-    "ssh", "run", "tunnel", "destroy", "create", "deploy", "fetch",
+    "destroy", "create", "deploy", "fetch",
 )
 #: OPS-10: start and stop act on the provider interface, guarded by a plan id.
 LIFECYCLE_VERBS = ("start", "stop")
+#: OPS-9: the three verbs that reach a running card's host over ssh.
+ACCESS_VERBS = ("ssh", "run", "tunnel")
+#: `run` gives one command this long before the ssh session is cut (seconds).
+RUN_TIMEOUT_DEFAULT_S = 60
+RUN_TIMEOUT_MIN_S = 1
+RUN_TIMEOUT_MAX_S = 600
 CLOUD_VERBS = ("sync",)
 #: OPS-8: check writes observed fields and mounts with actor `check`.
 WRITE_VERBS = ("add", "set", "observe", "adopt", "check")
 READ_VERBS = ("show", "list", "log", "lint")
-VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS
+VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS + ACCESS_VERBS
 
 STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.2.0 (planned: v0.3.0 or later)"
 
@@ -76,10 +84,15 @@ USAGE_LINES = (
     "  check NAME [--dry-run] [--actor A] [--json]",
     "  start NAME [--yes] [--plan ID] [--actor A] [--json]",
     "  stop NAME [--yes] [--plan ID] [--actor A] [--json]",
-    "  ssh run tunnel destroy create deploy fetch   (not implemented yet)",
+    "  ssh NAME [--print] [--actor A] [--json]",
+    "  run NAME [--timeout N] [--actor A] [--json] -- CMD...",
+    "  tunnel NAME -L [BIND:]PORT:HOST:PORT [--print] [--actor A] [--json]",
+    "  destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
     "start and stop without --yes store a plan and print it (--yes --plan ID acts);",
+    "ssh, run and tunnel open the real store and reach a running card over ssh:",
+    "--print prints the exact ssh command instead, and every run is logged;",
     "read verbs and sync take --json.",
 )
 USAGE = "\n".join(USAGE_LINES) + "\n"
@@ -218,9 +231,41 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
         p_life.add_argument("--json", dest="json_out", action="store_true", default=False,
                             help="Print one JSON object")
 
+    p_ssh = subs.add_parser("ssh", help="Open a shell on a card's host")
+    p_ssh.add_argument("name", help="Card name")
+    _access_options(p_ssh)
+
+    p_run = subs.add_parser("run", help="Run one command on a card's host")
+    p_run.add_argument("name", help="Card name")
+    p_run.add_argument("--timeout", dest="timeout", type=int, default=RUN_TIMEOUT_DEFAULT_S,
+                       metavar="N", help="Seconds the command may take (default 60, 1-600)")
+    p_run.add_argument("--actor", default=None,
+                       help="Who is running it (default: HERMES_OPS_ACTOR, else tty owner/agent)")
+    p_run.add_argument("--json", dest="json_out", action="store_true", default=False,
+                       help="Print one JSON object")
+    p_run.add_argument("command", nargs=argparse.REMAINDER, metavar="CMD",
+                       help="The command, after --")
+
+    p_tunnel = subs.add_parser("tunnel", help="Forward a local port to a card's host")
+    p_tunnel.add_argument("name", help="Card name")
+    p_tunnel.add_argument("-L", dest="spec", default=None, required=True,
+                          metavar="[BIND:]PORT:HOST:PORT",
+                          help="The forward, as ssh -L spells it")
+    _access_options(p_tunnel)
+
     for verb in STUB_VERBS:
         p_stub = subs.add_parser(verb, help="NOT IMPLEMENTED in v0.2.0")
         p_stub.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+
+
+def _access_options(parser: argparse.ArgumentParser) -> None:
+    """The flags `ssh` and `tunnel` share: print, actor and JSON (never --dry-run)."""
+    parser.add_argument("--print", dest="print_only", action="store_true", default=False,
+                        help="Print the ssh command instead of running it")
+    parser.add_argument("--actor", default=None,
+                        help="Who is asking (default: HERMES_OPS_ACTOR, else tty owner/agent)")
+    parser.add_argument("--json", dest="json_out", action="store_true", default=False,
+                        help="Print one JSON object")
 
 
 def _write_options(parser: argparse.ArgumentParser, *, note: bool) -> None:
@@ -272,13 +317,15 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
         env = os.environ
 
     action = getattr(args, "ops_action", None)
+    if action == "run":
+        _hoist_run_options(args)
     json_mode = bool(getattr(args, "json_out", False))
     if action is None:
         return EXIT_OK, USAGE, ""
     if action in STUB_VERBS:
         return EXIT_USAGE, "", STUB_MESSAGE % action + "\n"
 
-    context = {"name": getattr(args, "name", None), "values": {}}
+    context = {"name": getattr(args, "name", None), "values": {}, "tty": tty}
     try:
         actor = _resolve_actor(args, env=env, tty=tty)
         return _run_verb(args, action, context, db=db, now=now, actor=actor,
@@ -293,11 +340,12 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
-    if action in WRITE_VERBS or action in CLOUD_VERBS or action in LIFECYCLE_VERBS:
-        # sync and start/stop always open the real store: a dry run must persist
-        # its proposal, or the plan id it prints could never be applied.
-        dry_run = False if action in CLOUD_VERBS or action in LIFECYCLE_VERBS \
-            else bool(getattr(args, "dry_run", False))
+    if (action in WRITE_VERBS or action in CLOUD_VERBS or action in LIFECYCLE_VERBS
+            or action in ACCESS_VERBS):
+        # sync, start/stop and the access verbs always open the real store: a dry
+        # run must persist its proposal, and `run`'s log row is the audit trail.
+        dry_run = (False if action in CLOUD_VERBS or action in LIFECYCLE_VERBS
+                   or action in ACCESS_VERBS else bool(getattr(args, "dry_run", False)))
         con, cleanup = _open_write_store(db, dry_run=dry_run)
         try:
             handler = {
@@ -309,6 +357,9 @@ def _run_verb(args, action, context, *, db, now, actor, json_mode):
                 "sync": _verb_sync,
                 "start": _verb_start,
                 "stop": _verb_stop,
+                "ssh": _verb_ssh,
+                "run": _verb_run,
+                "tunnel": _verb_tunnel,
             }[action]
             if action in CLOUD_VERBS:
                 return handler(con, args, context, now=now, json_mode=json_mode)
@@ -647,6 +698,266 @@ def _check_result(name, rows, probed, *, args, json_mode):
     for key, reason in probed.unknown:
         lines.append(prefix + "UNKNOWN  %s: %s" % (key, reason))
     return code, "\n".join(lines) + "\n", err
+
+
+# --- access: ssh, run and tunnel reach a running card (OPS-9) ---------------------
+#
+# The connection comes from the card (the route wins over the address), the card
+# must be running, and a stale observation is re-read once through the provider
+# before the command is built. `run` writes its log row BEFORE the connection:
+# an attempted command is a logged command, and the row outlives a failed one.
+
+#: The one form a `-L` may take, and the command that shows how to spell it.
+TUNNEL_SPEC_HINT = (
+    "tunnel needs -L [BIND:]PORT:HOST:PORT; try: hermes ops tunnel %s -L 8080:localhost:80"
+)
+NO_TTY_HINT = "ssh needs a terminal; try: hermes ops ssh %s --print"
+
+
+def _verb_ssh(con, args, context, *, actor, now, json_mode):
+    return _verb_access(con, "ssh", args, context, actor=actor, now=now,
+                        json_mode=json_mode)
+
+
+def _verb_run(con, args, context, *, actor, now, json_mode):
+    return _verb_access(con, "run", args, context, actor=actor, now=now,
+                        json_mode=json_mode)
+
+
+def _verb_tunnel(con, args, context, *, actor, now, json_mode):
+    return _verb_access(con, "tunnel", args, context, actor=actor, now=now,
+                        json_mode=json_mode)
+
+
+def _verb_access(con, verb, args, context, *, actor, now, json_mode):
+    """The one path all three verbs take: checks, refresh, then print or connect."""
+    name = args.name
+    context["name"] = name
+    card = _access_card(con, verb, name)
+
+    forwards = ()
+    if verb == "tunnel":
+        if not access.valid_spec(getattr(args, "spec", None)):
+            raise model.Refused("spec", TUNNEL_SPEC_HINT % name, field="spec")
+        forwards = (args.spec,)
+    command = None
+    timeout = None
+    if verb == "run":
+        command = _access_command(args)
+        timeout = _access_timeout(args)
+
+    if not (card["route"] or card["address"]):
+        raise model.Refused(
+            "no_address",
+            '%s has no address; try: hermes ops observe %s address=<ip>'
+            ' --how "<how you know>"' % (name, name),
+            field="address",
+        )
+    card, note = _access_refresh(con, verb, card, actor=actor, now=now)
+    target = probe.target_for(card)
+
+    if verb == "run":
+        return _run_remote(con, card, target, command, timeout, actor=actor, now=now,
+                           json_mode=json_mode, note=note)
+
+    tty = verb == "ssh"
+    print_only = bool(getattr(args, "print_only", False))
+    if verb == "ssh" and not print_only and not context.get("tty"):
+        raise model.Refused("no_tty", NO_TTY_HINT % name, field="tty")
+    argv = sshrun.ssh_argv(target, None, tty=tty, forwards=forwards, accept_new=True)
+    if print_only:
+        if json_mode:
+            return EXIT_OK, json.dumps({
+                "ok": True, "exit": EXIT_OK, "card": name, "verb": verb, "argv": argv,
+            }) + "\n", note
+        return EXIT_OK, sshrun.ssh_print(target, None, tty=tty, forwards=forwards,
+                                        accept_new=True) + "\n", note
+
+    try:
+        rc = sshrun.get_runner().interactive(argv)
+    except sshrun.SshError as exc:
+        raise model.Refused(
+            "ssh",
+            "ssh %s: %s | try: %s" % (
+                exc.kind, exc.message,
+                sshrun.ssh_print(target, None, tty=tty, forwards=forwards, accept_new=True),
+            ),
+            field="address",
+        )
+    if json_mode:
+        return rc, json.dumps({
+            "ok": rc == 0, "exit": rc, "card": name, "verb": verb, "argv": argv,
+        }) + "\n", note
+    return rc, "", note
+
+
+def _access_card(con, verb, name):
+    """a) the card exists, b) `run` is allowed on it, c) it is running."""
+    card = store.get_card(con, name)
+    if card is None:
+        raise model.Refused("unknown_card", "no card named %r" % (name,), field="name")
+    if verb == "run" and str(card.get("allow_run") or "").strip().lower() == "no":
+        raise model.Refused(
+            "allow_run",
+            "%s has allow_run=no; try: hermes ops set %s allow_run=yes" % (name, name),
+            field="allow_run",
+        )
+    if card["state"] != "running":
+        raise model.Refused(
+            "state",
+            "%s is %s; %s needs running; try: hermes ops show %s"
+            % (name, card["state"], verb, name),
+            field="state",
+        )
+    return card
+
+
+def _access_command(args):
+    """The remote command string: one argv element as typed, several shlex-joined."""
+    parts = list(getattr(args, "command", None) or [])
+    if parts and parts[0] == "--":
+        parts = parts[1:]
+    if not parts:
+        raise model.Refused(
+            "usage", "run needs a command; try: hermes ops run %s -- CMD" % (args.name,),
+            field="command",
+        )
+    return access.join_command(parts)
+
+
+def _access_timeout(args):
+    value = getattr(args, "timeout", None)
+    if not isinstance(value, int) or not (
+        RUN_TIMEOUT_MIN_S <= value <= RUN_TIMEOUT_MAX_S
+    ):
+        raise model.Refused(
+            "timeout",
+            "--timeout must be between %d and %d seconds: %r"
+            % (RUN_TIMEOUT_MIN_S, RUN_TIMEOUT_MAX_S, value),
+            field="timeout",
+        )
+    return value
+
+
+def _access_refresh(con, verb, card, *, actor, now):
+    """Best effort: re-read a stale card's instance; never blocks the verb.
+
+    Answers (card, note): the card re-read from the store after a successful
+    refresh, and the ONE stderr line to print when the read could not happen. A
+    fresh card makes no provider call at all.
+    """
+    if not access.stale(card.get("last_observed_at"), now):
+        return card, ""
+    name = card["name"]
+    how = "%s refresh" % verb
+    provider_id = _open_instance_id(con, name)
+    reason = None
+    if provider_id is None:
+        reason = "%s has no instance id" % name
+    else:
+        try:
+            kind, impl = _provider_for(card)
+            live = impl.describe(card["account"], card["region"], provider_id)
+        except model.Refused as exc:            # no implementation registered at all
+            reason = str(exc)
+        except NotImplementedError:              # the real providers until OPS-24
+            reason = "the %s provider cannot describe yet (OPS-24)" % (
+                providers.provider_kind_for(card["type"]),)
+        except providers.ProviderError as exc:
+            reason = _unknown_text(exc)
+        else:
+            if live is None:
+                reason = "provider id %s is not in %s/%s" % (
+                    provider_id, card["account"], card["region"])
+            else:
+                _require_no_drift(card, live)   # a refusal, not a refresh failure
+                fields = {}
+                if live.address is not None and live.address != card["address"]:
+                    fields["address"] = live.address
+                store.observe_card(con, name, fields, how=how, actor=actor, now=now)
+                return store.get_card(con, name), ""
+    return card, "note: address not refreshed (%s)\n" % (reason,)
+
+
+def _open_instance_id(con, name):
+    """The provider id of the card's open incarnation, or None (never a refusal)."""
+    for row in store.get_incarnations(con, name):
+        if row["ended_at"] is None:
+            return row["provider_id"]
+    return None
+
+
+def _run_remote(con, card, target, command, timeout, *, actor, now, json_mode, note):
+    """Log the attempt, run it once, and hand the remote rc back unchanged."""
+    name = card["name"]
+    printed = sshrun.ssh_print(target, accept_new=True)
+    store.log_run(con, name, command, actor=actor, now=now)
+    try:
+        result = sshrun.get_runner().run(target, command, timeout=timeout)
+    except sshrun.SshError as exc:
+        raise model.Refused(
+            "ssh", "ssh %s: %s | try: %s" % (exc.kind, exc.message, printed),
+            field="address",
+        )
+    if result.rc == 255:
+        if access.is_host_key_change(result.stderr or ""):
+            raise model.Refused(
+                "host_key",
+                "the host key of %s changed; if the instance was replaced, run:"
+                " ssh-keygen -R %s" % (target.host, target.host),
+                field="address",
+            )
+        detail = "ssh exited rc 255"
+        tail = (result.stderr or "").strip().splitlines()
+        if tail:
+            detail += ": " + tail[-1]
+        raise model.Refused("ssh", "%s | try: %s" % (detail, printed), field="address")
+    if json_mode:
+        payload = {
+            "ok": True, "exit": result.rc, "card": name, "command": command,
+            "rc": result.rc, "stdout": result.stdout, "stderr": result.stderr,
+        }
+        return result.rc, json.dumps(payload) + "\n", note
+    return result.rc, result.stdout, note + (result.stderr or "")
+
+
+def _hoist_run_options(args):
+    """Lift `run`'s own options out of the REMAINDER command.
+
+    argparse stops at NAME once `command` is a REMAINDER, so `run NAME --timeout 30
+    -- CMD` would otherwise send `--timeout 30` to the host. Only the tokens before
+    the first `--` are looked at, so the command keeps its own flags.
+    """
+    parts = list(getattr(args, "command", None) or [])
+    kept = []
+    index = 0
+    while index < len(parts):
+        token = parts[index]
+        if token == "--":
+            kept.extend(parts[index:])
+            break
+        following = parts[index + 1] if index + 1 < len(parts) else None
+        key, sep, value = token.partition("=")
+        if token == "--json":
+            args.json_out = True
+            index += 1
+            continue
+        if sep and key in ("--timeout", "--actor"):
+            index += 1
+        elif token in ("--timeout", "--actor") and following is not None:
+            key, value = token, following
+            index += 2
+        else:
+            kept.extend(parts[index:])  # the command starts here: its flags are its own
+            break
+        if key == "--timeout":
+            try:
+                args.timeout = int(value)
+            except (TypeError, ValueError):
+                args.timeout = None     # the range check in _access_timeout refuses it
+        else:
+            args.actor = value
+    args.command = kept
 
 
 def _parse_pairs(pairs):

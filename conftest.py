@@ -32,6 +32,8 @@ def _no_process_and_no_registered_provider(monkeypatch):
         raise AssertionError("a test must not start a process")
 
     monkeypatch.setattr(spawn, "run_command", bomb)
+    # The same for the interactive hand-over: no test hands over a real terminal.
+    monkeypatch.setattr(spawn, "run_interactive", bomb)
     yield
     providers.reset()
     # A runner registered by one test must never answer for the next one.

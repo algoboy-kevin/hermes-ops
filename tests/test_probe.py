@@ -418,3 +418,16 @@ def test_a_file_newer_than_the_server_clock_has_age_zero():
     skewed = CAPTURED.replace("1764329880.5000000", "1764330099.5000000")
     result = probe.parse(skewed, WATCH_CARD, ["gms", "hub"])
     assert result.fields["newest_file_age_s"] == 0
+
+
+# --- OPS-9: the route wins over the address ---------------------------------------
+
+def test_target_for_prefers_a_route_over_an_address():
+    card = dict(WATCH_CARD, route="gms-recorder.tailnet", address="10.0.0.4")
+    target = probe.target_for(card)
+    assert (target.host, target.port, target.user, target.key_pointer) == (
+        "gms-recorder.tailnet", 2222, "ubuntu", "/keys/gms.pem",
+    )
+    assert probe.target_for(dict(WATCH_CARD, address="10.0.0.4")).host == "10.0.0.4"
+    assert probe.target_for({"route": "box.tailnet"}).host == "box.tailnet"
+    assert probe.target_for({"route": "", "address": "1.2.3.4"}).host == "1.2.3.4"
