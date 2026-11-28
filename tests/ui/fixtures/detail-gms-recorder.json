@@ -1,0 +1,259 @@
+{
+  "card": {
+    "account": "do-prod",
+    "address": "10.0.0.4",
+    "cpu_count": null,
+    "created_at": "2026-11-26T08:00:00Z",
+    "disk_used_gb": null,
+    "dollars_per_day": 1.2,
+    "keep": "keep",
+    "key_pointer": null,
+    "last_observed_at": "2026-11-27T09:00:00Z",
+    "last_observed_how": "doctl compute droplet list",
+    "launched_at": null,
+    "login_user": null,
+    "mismatch": [
+      {
+        "declared": "9f3a1c2",
+        "observed": "82ddc55",
+        "product": "gms",
+        "status": "mismatch"
+      }
+    ],
+    "mount_flags": [
+      {
+        "declared": "9f3a1c2",
+        "observed": "82ddc55",
+        "product": "gms",
+        "status": "mismatch"
+      }
+    ],
+    "mounts": [
+      {
+        "build_tag": "9f3a1c2",
+        "product": "gms",
+        "seen_at": "2026-11-26T09:00:00Z",
+        "source": "declared"
+      },
+      {
+        "build_tag": "82ddc55",
+        "product": "gms",
+        "seen_at": "2026-11-27T09:00:00Z",
+        "source": "observed"
+      }
+    ],
+    "name": "gms-recorder",
+    "notes": "Records calls.\n\n- keep an eye on disk",
+    "observed_age_s": 10800,
+    "observed_text": "observed 3h ago",
+    "purpose": "record calls",
+    "ram_mb": null,
+    "rate_source": "manual",
+    "rate_text": "$1.20/day (manual)",
+    "region": "sgp1",
+    "route": null,
+    "running_rate": 1.2,
+    "size_slug": null,
+    "ssh_port": 22,
+    "stale": false,
+    "state": "running",
+    "stopped_rate": 1.2,
+    "storage_gb": null,
+    "type": "droplet",
+    "updated_at": "2026-11-27T09:00:00Z"
+  },
+  "classes": {
+    "account": "declared",
+    "address": "observed",
+    "cpu_count": "observed",
+    "disk_used_gb": "observed",
+    "keep": "declared",
+    "key_pointer": "declared",
+    "launched_at": "observed",
+    "login_user": "declared",
+    "notes": "declared",
+    "purpose": "declared",
+    "ram_mb": "observed",
+    "rate_source": "declared",
+    "region": "declared",
+    "route": "declared",
+    "running_rate": "declared",
+    "size_slug": "observed",
+    "ssh_port": "declared",
+    "state": "observed",
+    "stopped_rate": "declared",
+    "storage_gb": "observed",
+    "type": "declared"
+  },
+  "command": "hermes ops set gms-recorder FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "incarnations": [
+    {
+      "card": "gms-recorder",
+      "ended_at": null,
+      "last_address": null,
+      "n": 1,
+      "provider_id": "d-1",
+      "started_at": "2026-11-27T09:00:00Z"
+    }
+  ],
+  "log": [
+    {
+      "actor": "agent",
+      "at": "2026-11-27T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "mount:gms:observed",
+      "id": 13,
+      "kind": "observe",
+      "new": "82ddc55",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "address",
+      "id": 12,
+      "kind": "observe",
+      "new": "10.0.0.4",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "state",
+      "id": 11,
+      "kind": "observe",
+      "new": "running",
+      "note": "doctl compute droplet list",
+      "old": "drafted"
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "incarnation",
+      "id": 10,
+      "kind": "observe",
+      "new": "d-1",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "mount:gms:declared",
+      "id": 9,
+      "kind": "set",
+      "new": "9f3a1c2",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "rate_source",
+      "id": 8,
+      "kind": "set",
+      "new": "manual",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "stopped_rate",
+      "id": 7,
+      "kind": "set",
+      "new": "1.2",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T09:00:00Z",
+      "card": "gms-recorder",
+      "field": "running_rate",
+      "id": 6,
+      "kind": "set",
+      "new": "1.2",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T08:00:00Z",
+      "card": "gms-recorder",
+      "field": "notes",
+      "id": 5,
+      "kind": "add",
+      "new": "Records calls.\n\n- keep an eye on disk",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T08:00:00Z",
+      "card": "gms-recorder",
+      "field": "purpose",
+      "id": 4,
+      "kind": "add",
+      "new": "record calls",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T08:00:00Z",
+      "card": "gms-recorder",
+      "field": "region",
+      "id": 3,
+      "kind": "add",
+      "new": "sgp1",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T08:00:00Z",
+      "card": "gms-recorder",
+      "field": "account",
+      "id": 2,
+      "kind": "add",
+      "new": "do-prod",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-26T08:00:00Z",
+      "card": "gms-recorder",
+      "field": "type",
+      "id": 1,
+      "kind": "add",
+      "new": "droplet",
+      "note": null,
+      "old": null
+    }
+  ],
+  "log_total": 13,
+  "mounts": [
+    {
+      "build_tag": "9f3a1c2",
+      "product": "gms",
+      "seen_at": "2026-11-26T09:00:00Z",
+      "source": "declared"
+    },
+    {
+      "build_tag": "82ddc55",
+      "product": "gms",
+      "seen_at": "2026-11-27T09:00:00Z",
+      "source": "observed"
+    }
+  ]
+}

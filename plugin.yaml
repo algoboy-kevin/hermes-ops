@@ -1,6 +1,6 @@
 name: ops
-version: 0.0.0
-description: "Hermes ops plugin (scaffold: no behaviour yet, every verb is a loud stub)."
+version: 0.1.0
+description: "Cards for the cloud machines you keep: cost per day, mounted build, specs, state. The agent writes them through `hermes ops`."
 author: kevin
 kind: standalone
 requires_hermes: ">=0.21.5"

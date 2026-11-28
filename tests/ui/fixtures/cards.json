@@ -1,0 +1,177 @@
+{
+  "cards": [
+    {
+      "account": "prod",
+      "dollars_per_day": 0.0,
+      "keep": "keep",
+      "last_observed_at": null,
+      "mismatch": [],
+      "mounts": [],
+      "name": "draft-box",
+      "observed_age_s": null,
+      "observed_text": "never STALE",
+      "purpose": null,
+      "rate_source": null,
+      "rate_text": "$0.00/day",
+      "region": "ap-southeast-1",
+      "stale": true,
+      "state": "drafted",
+      "type": "ec2"
+    },
+    {
+      "account": "do-prod",
+      "dollars_per_day": 1.2,
+      "keep": "keep",
+      "last_observed_at": "2026-11-27T09:00:00Z",
+      "mismatch": [
+        {
+          "declared": "9f3a1c2",
+          "observed": "82ddc55",
+          "product": "gms",
+          "status": "mismatch"
+        }
+      ],
+      "mounts": [
+        {
+          "build_tag": "9f3a1c2",
+          "product": "gms",
+          "source": "declared"
+        },
+        {
+          "build_tag": "82ddc55",
+          "product": "gms",
+          "source": "observed"
+        }
+      ],
+      "name": "gms-recorder",
+      "observed_age_s": 10800,
+      "observed_text": "observed 3h ago",
+      "purpose": "record calls",
+      "rate_source": "manual",
+      "rate_text": "$1.20/day (manual)",
+      "region": "sgp1",
+      "stale": false,
+      "state": "running",
+      "type": "droplet"
+    },
+    {
+      "account": "do-prod",
+      "dollars_per_day": 0.0,
+      "keep": "keep",
+      "last_observed_at": "2026-11-24T11:00:00Z",
+      "mismatch": [],
+      "mounts": [],
+      "name": "gone-box",
+      "observed_age_s": 262800,
+      "observed_text": "observed 3d ago STALE",
+      "purpose": "retired",
+      "rate_source": null,
+      "rate_text": "$0.00/day",
+      "region": "sgp1",
+      "stale": true,
+      "state": "destroyed",
+      "type": "droplet"
+    },
+    {
+      "account": "do-prod",
+      "dollars_per_day": 2.0,
+      "keep": "keep",
+      "last_observed_at": "2026-11-27T11:59:30Z",
+      "mismatch": [],
+      "mounts": [
+        {
+          "build_tag": "1",
+          "product": "gms",
+          "source": "observed"
+        },
+        {
+          "build_tag": "3",
+          "product": "hub",
+          "source": "observed"
+        },
+        {
+          "build_tag": "2",
+          "product": "rec",
+          "source": "observed"
+        }
+      ],
+      "name": "many-mounts",
+      "observed_age_s": 30,
+      "observed_text": "observed just now",
+      "purpose": "three products",
+      "rate_source": "manual",
+      "rate_text": "$2.00/day (manual)",
+      "region": "sgp1",
+      "stale": false,
+      "state": "running",
+      "type": "droplet"
+    },
+    {
+      "account": "prod",
+      "dollars_per_day": null,
+      "keep": "keep",
+      "last_observed_at": "2026-11-27T11:30:00Z",
+      "mismatch": [],
+      "mounts": [],
+      "name": "naked-run",
+      "observed_age_s": 1800,
+      "observed_text": "observed 30m ago",
+      "purpose": "no rate on file",
+      "rate_source": null,
+      "rate_text": "?",
+      "region": "ap-southeast-1",
+      "stale": false,
+      "state": "running",
+      "type": "ec2"
+    },
+    {
+      "account": "prod",
+      "dollars_per_day": 0.08,
+      "keep": "throwaway",
+      "last_observed_at": "2026-11-25T12:00:00Z",
+      "mismatch": [],
+      "mounts": [],
+      "name": "old-ec2",
+      "observed_age_s": 172800,
+      "observed_text": "observed 2d ago STALE",
+      "purpose": "old box",
+      "rate_source": "catalog",
+      "rate_text": "$0.08/day (catalog)",
+      "region": "ap-southeast-1",
+      "stale": true,
+      "state": "stopped",
+      "type": "ec2"
+    },
+    {
+      "account": "prod",
+      "dollars_per_day": 0.1,
+      "keep": "keep",
+      "last_observed_at": "2026-11-27T11:00:00Z",
+      "mismatch": [],
+      "mounts": [],
+      "name": "quiet-box",
+      "observed_age_s": 3600,
+      "observed_text": "observed 1h ago",
+      "purpose": "keeps running",
+      "rate_source": "manual",
+      "rate_text": "$0.10/day (manual)",
+      "region": "ap-southeast-1",
+      "stale": false,
+      "state": "running",
+      "type": "ec2"
+    }
+  ],
+  "summary": {
+    "by_state": {
+      "destroyed": 1,
+      "drafted": 1,
+      "running": 4,
+      "stopped": 1
+    },
+    "cards_total": 7,
+    "fleet_dollars_per_day": 3.38,
+    "stale": 3,
+    "stale_hours": 24,
+    "unpriced": 1
+  }
+}

@@ -1,0 +1,265 @@
+{
+  "card": {
+    "account": "do-prod",
+    "address": null,
+    "cpu_count": null,
+    "created_at": "2026-11-27T08:10:00Z",
+    "disk_used_gb": null,
+    "dollars_per_day": 2.0,
+    "keep": "keep",
+    "key_pointer": null,
+    "last_observed_at": "2026-11-27T11:59:30Z",
+    "last_observed_how": "doctl compute droplet list",
+    "launched_at": null,
+    "login_user": null,
+    "mismatch": [],
+    "mount_flags": [
+      {
+        "declared": null,
+        "observed": "1",
+        "product": "gms",
+        "status": "observed"
+      },
+      {
+        "declared": null,
+        "observed": "3",
+        "product": "hub",
+        "status": "observed"
+      },
+      {
+        "declared": null,
+        "observed": "2",
+        "product": "rec",
+        "status": "observed"
+      }
+    ],
+    "mounts": [
+      {
+        "build_tag": "1",
+        "product": "gms",
+        "seen_at": "2026-11-27T11:59:30Z",
+        "source": "observed"
+      },
+      {
+        "build_tag": "3",
+        "product": "hub",
+        "seen_at": "2026-11-27T11:59:30Z",
+        "source": "observed"
+      },
+      {
+        "build_tag": "2",
+        "product": "rec",
+        "seen_at": "2026-11-27T11:59:30Z",
+        "source": "observed"
+      }
+    ],
+    "name": "many-mounts",
+    "notes": null,
+    "observed_age_s": 30,
+    "observed_text": "observed just now",
+    "purpose": "three products",
+    "ram_mb": null,
+    "rate_source": "manual",
+    "rate_text": "$2.00/day (manual)",
+    "region": "sgp1",
+    "route": null,
+    "running_rate": 2.0,
+    "size_slug": null,
+    "ssh_port": 22,
+    "stale": false,
+    "state": "running",
+    "stopped_rate": 2.0,
+    "storage_gb": null,
+    "type": "droplet",
+    "updated_at": "2026-11-27T11:59:30Z"
+  },
+  "classes": {
+    "account": "declared",
+    "address": "observed",
+    "cpu_count": "observed",
+    "disk_used_gb": "observed",
+    "keep": "declared",
+    "key_pointer": "declared",
+    "launched_at": "observed",
+    "login_user": "declared",
+    "notes": "declared",
+    "purpose": "declared",
+    "ram_mb": "observed",
+    "rate_source": "declared",
+    "region": "declared",
+    "route": "declared",
+    "running_rate": "declared",
+    "size_slug": "observed",
+    "ssh_port": "declared",
+    "state": "observed",
+    "stopped_rate": "declared",
+    "storage_gb": "observed",
+    "type": "declared"
+  },
+  "command": "hermes ops set many-mounts FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "incarnations": [
+    {
+      "card": "many-mounts",
+      "ended_at": null,
+      "last_address": null,
+      "n": 1,
+      "provider_id": "d-2",
+      "started_at": "2026-11-27T11:59:30Z"
+    }
+  ],
+  "log": [
+    {
+      "actor": "agent",
+      "at": "2026-11-27T11:59:30Z",
+      "card": "many-mounts",
+      "field": "mount:hub:observed",
+      "id": 52,
+      "kind": "observe",
+      "new": "3",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T11:59:30Z",
+      "card": "many-mounts",
+      "field": "mount:rec:observed",
+      "id": 51,
+      "kind": "observe",
+      "new": "2",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T11:59:30Z",
+      "card": "many-mounts",
+      "field": "mount:gms:observed",
+      "id": 50,
+      "kind": "observe",
+      "new": "1",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T11:59:30Z",
+      "card": "many-mounts",
+      "field": "state",
+      "id": 49,
+      "kind": "observe",
+      "new": "running",
+      "note": "doctl compute droplet list",
+      "old": "drafted"
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T11:59:30Z",
+      "card": "many-mounts",
+      "field": "incarnation",
+      "id": 48,
+      "kind": "observe",
+      "new": "d-2",
+      "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:20:00Z",
+      "card": "many-mounts",
+      "field": "rate_source",
+      "id": 47,
+      "kind": "set",
+      "new": "manual",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:20:00Z",
+      "card": "many-mounts",
+      "field": "stopped_rate",
+      "id": 46,
+      "kind": "set",
+      "new": "2.0",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:20:00Z",
+      "card": "many-mounts",
+      "field": "running_rate",
+      "id": 45,
+      "kind": "set",
+      "new": "2.0",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:10:00Z",
+      "card": "many-mounts",
+      "field": "purpose",
+      "id": 44,
+      "kind": "add",
+      "new": "three products",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:10:00Z",
+      "card": "many-mounts",
+      "field": "region",
+      "id": 43,
+      "kind": "add",
+      "new": "sgp1",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:10:00Z",
+      "card": "many-mounts",
+      "field": "account",
+      "id": 42,
+      "kind": "add",
+      "new": "do-prod",
+      "note": null,
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:10:00Z",
+      "card": "many-mounts",
+      "field": "type",
+      "id": 41,
+      "kind": "add",
+      "new": "droplet",
+      "note": null,
+      "old": null
+    }
+  ],
+  "log_total": 12,
+  "mounts": [
+    {
+      "build_tag": "1",
+      "product": "gms",
+      "seen_at": "2026-11-27T11:59:30Z",
+      "source": "observed"
+    },
+    {
+      "build_tag": "3",
+      "product": "hub",
+      "seen_at": "2026-11-27T11:59:30Z",
+      "source": "observed"
+    },
+    {
+      "build_tag": "2",
+      "product": "rec",
+      "seen_at": "2026-11-27T11:59:30Z",
+      "source": "observed"
+    }
+  ]
+}
