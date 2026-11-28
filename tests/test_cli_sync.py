@@ -422,3 +422,80 @@ def test_list_output_is_byte_identical_without_sync_runs(tmp_path):
     con.close()
     assert _run(db, ["list"])[1] == before_text
     assert json.loads(_run(db, ["list", "--json"])[1]) == before_json
+
+
+# --- criteria gap tests (parent, OPS-5/OPS-6 close): A15, A16, A17, A80 -----------------
+
+def test_denied_call_is_unknown_and_moves_no_card_to_destroyed(tmp_path):
+    """A15: a denied list call is named UNKNOWN and its card is never moved to destroyed."""
+    db = tmp_path / "ops.db"
+    _card(db, "us-card", region="us-east-1", incarnation="i-7")
+    _aws([], regions=("us-east-1",), denied=("list_instances:us-east-1",))
+
+    rc, out, err = _run(db, ["sync", "--account", "kevin"])
+    assert (rc, err) == (0, "")
+    assert "UNKNOWN  aws kevin/us-east-1 list_instances: denied by the stub" in out
+    assert _run(db, ["sync", "--apply", _pid(out)])[0] == 0
+    con = store.connect(db)
+    try:
+        assert store.get_card(con, "us-card")["state"] == "running"
+        assert store.list_drift(con) == []
+    finally:
+        con.close()
+
+
+def test_three_instances_two_known_list_exactly_one_untracked(tmp_path):
+    """A16: three cloud instances, two known to the registry: one untracked, registry unchanged."""
+    db = tmp_path / "ops.db"
+    _card(db, "box-one", incarnation="i-1")
+    _card(db, "box-two", incarnation="i-2")
+    _aws([_inst("i-1", "box-one"), _inst("i-2", "box-two"), _inst("i-3", "stray-box")])
+    before = _snapshot(db)
+
+    rc, out, err = _run(db, ["sync", "--account", "kevin"])
+    assert (rc, err) == (0, "")
+    untracked = [line for line in out.splitlines() if line.startswith("untracked")]
+    assert len(untracked) == 1 and " i-3 " in untracked[0]
+    after = _snapshot(db)
+    for table in ("cards", "mounts", "incarnations", "log"):
+        assert after[table] == before[table]
+
+
+def test_destroyed_instance_with_no_record_is_not_listed_untracked(tmp_path):
+    """A17: a destroyed or terminated cloud instance with no record is not an untracked card."""
+    db = tmp_path / "ops.db"
+    _aws([_inst("i-5", "gone-box", state="destroyed")])
+
+    rc, out, err = _run(db, ["sync", "--account", "kevin"])
+    assert (rc, err) == (0, "")
+    assert "i-5" not in out and "untracked" not in out
+    assert _run(db, ["sync", "--apply", _pid(out)])[0] == 0
+    con = store.connect(db)
+    try:
+        assert store.list_untracked(con) == []
+    finally:
+        con.close()
+
+
+def test_applied_clean_rescan_clears_untracked_and_drift_of_its_scope(tmp_path):
+    """A80: a later applied sync of the same scope that finds nothing leaves no rows for it."""
+    db = tmp_path / "ops.db"
+    _card(db, incarnation="i-1")
+    _aws([_inst("i-1", "box-one", state="stopped"), _inst("i-8", "stray-box")])
+    first = _pid(_run(db, ["sync", "--account", "kevin"])[1])
+    assert _run(db, ["sync", "--apply", first])[0] == 0
+    con = store.connect(db)
+    try:
+        assert len(store.list_untracked(con)) == 1 and len(store.list_drift(con)) == 1
+    finally:
+        con.close()
+
+    _aws([_inst("i-1", "box-one", state="running")])
+    rc, out, err = _run(db, ["sync", "--account", "kevin"])
+    assert (rc, err) == (0, "")
+    assert _run(db, ["sync", "--apply", _pid(out)])[0] == 0
+    con = store.connect(db)
+    try:
+        assert store.list_untracked(con) == [] and store.list_drift(con) == []
+    finally:
+        con.close()
