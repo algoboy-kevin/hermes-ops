@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -259,6 +260,8 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
 
     for verb in STUB_VERBS:
         p_stub = subs.add_parser(verb, help="NOT IMPLEMENTED in v0.2.0")
+        p_stub.add_argument("--json", dest="json_out", action="store_true", default=False,
+                            help="Print one JSON object")
         p_stub.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
 
@@ -327,9 +330,14 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
     if action is None:
         return EXIT_OK, USAGE, ""
     if action in STUB_VERBS:
+        if json_mode:
+            return EXIT_USAGE, json.dumps({
+                "ok": False, "exit": EXIT_USAGE, "error": STUB_MESSAGE % action,
+            }) + "\n", ""
         return EXIT_USAGE, "", STUB_MESSAGE % action + "\n"
 
-    context = {"name": getattr(args, "name", None), "values": {}, "tty": tty}
+    context = {"name": getattr(args, "name", None), "values": {}, "tty": tty,
+               "verb": action}
     try:
         actor = _resolve_actor(args, env=env, tty=tty)
         return _run_verb(args, action, context, db=db, now=now, actor=actor,
@@ -340,7 +348,7 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
         return _refusal(exc, context, json_mode=json_mode)
     except sqlite3.OperationalError as exc:
         return _failure("database is busy, try again: %s" % (exc,), "busy",
-                        json_mode=json_mode)
+                        json_mode=json_mode, verb=action)
 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
@@ -920,7 +928,8 @@ def _run_remote(con, card, target, command, timeout, *, actor, now, json_mode, n
             raise model.Refused(
                 "host_key",
                 "the host key of %s changed; if the instance was replaced, run:"
-                " ssh-keygen -R %s" % (target.host, target.host),
+                " ssh-keygen -R %s | try: ssh-keygen -R %s"
+                % (target.host, target.host, target.host),
                 field="address",
             )
         detail = "ssh exited rc 255"
@@ -1204,9 +1213,9 @@ def _apply_proposal(con, proposal_id, now, *, json_mode):
     if new_id != proposal_id:
         fresh_body = syncer.body_of(reading, changes, targets, body.get("region"))
         store.put_proposal(con, "sync", fresh_body, proposal_id=new_id, now=now)
-        error = "the cloud changed since proposal %s" % proposal_id
-        hint = "try: hermes ops sync --apply %s" % new_id
-        stderr = "" if json_mode else "refused: %s | %s\n" % (error, hint)
+        error = ("the cloud changed since proposal %s | try: hermes ops sync --apply %s"
+                 % (proposal_id, new_id))
+        stderr = "" if json_mode else "refused: %s\n" % (error,)
         stored = store.get_proposal(con, new_id)
         if json_mode:
             payload = {
@@ -1339,7 +1348,9 @@ def _verb_lifecycle(con, verb, args, context, *, actor, now, json_mode):
         proposal = store.get_proposal(con, plan_id)
         if proposal is None:
             raise model.Refused(
-                "unknown_proposal", "no proposal %r; run the dry run again" % (plan_id,),
+                "unknown_proposal",
+                "no proposal %r; run the dry run again; try: hermes ops %s %s"
+                % (plan_id, verb, name),
                 field="proposal",
             )
         body = lifecycle.check_plan(proposal, verb, name, now=now)
@@ -1683,26 +1694,91 @@ def _log_line(row):
 
 # --- refusals --------------------------------------------------------------------
 
+#: OPS-27 (ruling 10): the ONE `try:` clause a refusal that has none gets, by its
+#: rule. Each template names the command that fixes or explains the refusal
+#: (ruling 2): `{name}` is the real card name when the refusal knows it, `{verb}`
+#: the verb that was asked. A rule with no entry falls back to `TRY_FALLBACK`.
+TRY_BY_RULE = {
+    "unknown_card": "hermes ops list",
+    "state": "hermes ops show {name}",
+    "unknown_field": "hermes ops {verb} --help",
+    "missing": "hermes ops {verb} --help",
+    "name": "hermes ops {verb} --help",
+    "enum": "hermes ops {verb} --help",
+    "range": "hermes ops {verb} --help",
+    "format": "hermes ops {verb} --help",
+    "timeout": "hermes ops {verb} --help",
+    "usage": "hermes ops {verb} --help",
+    "wrong_verb": "hermes ops {verb} {name} FIELD=VALUE",
+    "duplicate": "hermes ops show {name}",
+    "how_required": "hermes ops {verb} {name} FIELD=VALUE --how HOW",
+    "transition": "hermes ops show {name}",
+    "max_age": "hermes ops sync",
+    "store": "hermes ops lint",
+    "unknown_proposal": "hermes ops sync",
+    "applied": "hermes ops sync",
+    "expired": "hermes ops sync",
+    "stale": "hermes ops sync",
+    "changed": "hermes ops {verb} {name}",
+    "plan_mismatch": "hermes ops {verb} {name}",
+    "plan_required": "hermes ops {verb} {name}",
+    "not_found": "hermes ops sync",
+    "drift": "hermes ops sync",
+    "provider": "hermes ops sync",
+    "unknown_provider": "hermes ops sync",
+    "not_untracked": "hermes ops sync",
+    "already_adopted": "hermes ops show {name}",
+    "no_instance": "hermes ops sync",
+    "no_address": "hermes ops {verb} {name} --help",
+    "allow_run": "hermes ops set {name} allow_run=yes",
+    "spec": "hermes ops tunnel {name} -L 8080:localhost:80",
+    "no_tty": "hermes ops ssh {name} --print",
+    "unconfirmed": "hermes ops sync",
+    "probe": "hermes ops check {name}",
+    "ssh": "hermes ops {verb} {name} --print",
+    "host_key": "ssh-keygen -R {name}",
+    "busy": "hermes ops {verb} --help",
+}
+#: What a rule that is not in TRY_BY_RULE answers: always a command that parses.
+TRY_FALLBACK = "hermes ops {verb} --help"
+
+
+def _try_clause(rule, *, name=None, verb=None):
+    """The one clause for RULE: `TRY_BY_RULE`, else the fallback (OPS-27, ruling 10)."""
+    template = TRY_BY_RULE.get(rule) or TRY_FALLBACK
+    return template.format(name=name or "<name>", verb=verb or "ops")
+
+
+def _with_try(message, *, rule, name=None, verb=None):
+    """Append `; try: ...` when MESSAGE carries no try clause yet (ruling 1)."""
+    if re.search(r"\btry:", message):
+        return message
+    return "%s; try: %s" % (message, _try_clause(rule, name=name, verb=verb))
+
+
 def _refusal(exc, context, *, json_mode):
     message = str(exc)
     rule = getattr(exc, "rule", "store")
-    if json_mode:
-        return _failure(message, rule, json_mode=True)
-
-    line = "refused: " + message
+    name = context.get("name")
+    verb = context.get("verb")
     if rule == "wrong_verb":
         field = getattr(exc, "field", None)
-        verb = getattr(exc, "verb", None) or "set"
+        owning = getattr(exc, "verb", None) or "set"
         value = (context.get("values") or {}).get(field)
-        line += " | try: hermes ops %s %s %s=%s" % (
-            verb, context.get("name") or "<name>", field, "" if value is None else value,
+        message += " | try: hermes ops %s %s %s=%s" % (
+            owning, name or "<name>", field, "" if value is None else value,
         )
-        if verb == "observe":
-            line += ' --how "<how you know>"'
-    return EXIT_REFUSED, "", line + "\n"
+        if owning == "observe":
+            message += ' --how "<how you know>"'
+    # Ruling 3: the clause goes into the message once, so --json carries it too.
+    message = _with_try(message, rule=rule, name=name, verb=verb)
+    if json_mode:
+        return _failure(message, rule, json_mode=True)
+    return EXIT_REFUSED, "", "refused: " + message + "\n"
 
 
-def _failure(message, rule, *, json_mode):
+def _failure(message, rule, *, json_mode, name=None, verb=None):
+    message = _with_try(message, rule=rule, name=name, verb=verb)
     if json_mode:
         payload = {"ok": False, "exit": EXIT_REFUSED, "error": message, "rule": rule}
         return EXIT_REFUSED, json.dumps(payload) + "\n", ""

@@ -617,7 +617,7 @@ def test_a_denied_stop_on_the_real_provider_leaves_the_plan_and_card_alone(tmp_p
 
     assert rc == 1 and out == ""
     assert err.startswith("refused: UNKNOWN stop: ")
-    assert err.strip().endswith("(denied)")
+    assert err.strip().endswith("(denied); try: hermes ops sync")
     assert runner.argv == [AWS_DESCRIBE_ARGV, AWS_DESCRIBE_ARGV, AWS_STOP_ARGV]
     assert [row["applied_at"] for row in _proposals(db)] == [None]
     assert _card_row(db)["state"] == "running"

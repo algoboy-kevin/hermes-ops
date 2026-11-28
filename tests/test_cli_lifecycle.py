@@ -259,7 +259,8 @@ def test_plan_without_yes_is_refused_and_sends_nothing(tmp_path):
     rc, out, err = _run(db, ["stop", "box-one", "--plan", pid])
 
     assert rc == 1 and out == ""
-    assert err.strip() == "refused: --plan needs --yes; drop --plan to get a plan"
+    assert err.strip() == ("refused: --plan needs --yes; drop --plan to get a plan;"
+                           " try: hermes ops stop --help")
     assert stub.calls == []
 
 
@@ -386,7 +387,7 @@ def test_an_unknown_card_is_refused(tmp_path):
     rc, out, err = _run(db, ["stop", "ghost-box"])
 
     assert rc == 1 and out == ""
-    assert err.strip() == "refused: no card named 'ghost-box'"
+    assert err.strip() == "refused: no card named 'ghost-box'; try: hermes ops list"
     assert _proposals(db) == []
 
 
@@ -427,7 +428,8 @@ def test_a_denied_describe_is_unknown_and_writes_nothing(tmp_path):
     rc, out, err = _run(db, ["stop", "box-one"])
 
     assert rc == 1 and out == ""
-    assert err.strip() == "refused: UNKNOWN describe: denied by the stub (denied)"
+    assert err.strip() == ("refused: UNKNOWN describe: denied by the stub (denied);"
+                           " try: hermes ops sync")
     assert _proposals(db) == []
 
 
@@ -455,7 +457,8 @@ def test_the_real_provider_refuses_a_malformed_id_before_any_process(tmp_path):
     rc, out, err = _run(db, ["stop", "box-one"])
 
     assert rc == 1 and out == ""
-    assert err.strip() == "refused: UNKNOWN describe: invalid instance id 'i-1'"
+    assert err.strip() == ("refused: UNKNOWN describe: invalid instance id 'i-1';"
+                           " try: hermes ops sync")
     assert _proposals(db) == []
 
 

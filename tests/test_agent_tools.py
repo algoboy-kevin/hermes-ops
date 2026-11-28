@@ -411,7 +411,7 @@ def test_a90_show_of_an_unknown_card_is_the_cli_refusal(home: Path):
     assert payload["ok"] is False
     assert payload["rule"] == "unknown_card"
     assert payload["exit"] == 1
-    assert payload["error"] == "no card named 'not-a-card'"
+    assert payload["error"] == "no card named 'not-a-card'; try: hermes ops list"
 
 
 def test_a90_the_sync_tool_never_applies_and_writes_only_the_proposal(seeded, frozen: str):

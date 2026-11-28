@@ -269,7 +269,7 @@ def test_run_refuses_a_changed_host_key_without_running_anything_else(tmp_path):
     assert (rc, out) == (1, "")
     assert err == (
         "refused: the host key of 10.0.0.4 changed; if the instance was replaced,"
-        " run: ssh-keygen -R 10.0.0.4\n"
+        " run: ssh-keygen -R 10.0.0.4 | try: ssh-keygen -R 10.0.0.4\n"
     )
     assert len(stub.calls) == 1                       # the one command, nothing else
     assert len(_run_rows(db)) == 1
@@ -576,7 +576,7 @@ def test_an_unknown_card_is_refused_with_the_lifecycle_wording(tmp_path):
     rc, out, err = _run(db, ["ssh", "nope", "--print"])
 
     assert (rc, out) == (1, "")
-    assert err == "refused: no card named 'nope'\n"
+    assert err == "refused: no card named 'nope'; try: hermes ops list\n"
     assert stub.calls == []
 
 

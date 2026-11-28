@@ -259,7 +259,7 @@ def test_a_changed_host_key_gets_no_diagnosis(tmp_path):
     assert (rc, out) == (1, "")
     assert err == (
         "refused: the host key of 10.0.0.4 changed; if the instance was replaced,"
-        " run: ssh-keygen -R 10.0.0.4\n"
+        " run: ssh-keygen -R 10.0.0.4 | try: ssh-keygen -R 10.0.0.4\n"
     )
     assert "diagnosis" not in err
     assert prov.calls == [] and source.asked == 0
