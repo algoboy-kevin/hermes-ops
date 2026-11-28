@@ -124,6 +124,12 @@ test("test_filter_by_tab_and_conditions", () => {
     names(cards.filter((card) => card.stale)))
   assert.deepEqual(names(core.filterCards(cards, { mismatchOnly: true })), ["gms-recorder"])
   assert.deepEqual(names(core.filterCards(cards, { throwawayOnly: true })), ["old-ec2"])
+  // OPS-28: Drift only keeps the cards whose payload carries a non-null drift
+  assert.deepEqual(names(core.filterCards(cards, { driftOnly: true })), ["gms-recorder"])
+  for (const card of cards) {
+    assert.equal(core.filterCards([card], { driftOnly: true }).length,
+      card.drift === null || card.drift === undefined ? 0 : 1, card.name)
+  }
 
   // two conditions AND together (a droplet that is running, an ec2 that is running)
   assert.deepEqual(names(core.filterCards(cards, { tab: "running", type: "ec2" })),
@@ -147,11 +153,12 @@ test("test_active_filter_count", () => {
   assert.equal(core.activeFilterCount({ tab: "running" }), 0)
   assert.equal(core.activeFilterCount(undefined), 0)
   assert.equal(core.activeFilterCount({ type: "", staleOnly: false, mismatchOnly: false,
-    throwawayOnly: false }), 0)
+    throwawayOnly: false, driftOnly: false }), 0)
   assert.equal(core.activeFilterCount({ type: "ec2" }), 1)
   assert.equal(core.activeFilterCount({ staleOnly: true }), 1)
+  assert.equal(core.activeFilterCount({ driftOnly: true }), 1)
   assert.equal(core.activeFilterCount({ tab: "running", type: "ec2", staleOnly: true,
-    mismatchOnly: true, throwawayOnly: true }), 4)
+    mismatchOnly: true, throwawayOnly: true, driftOnly: true }), 5)
   assert.equal(core.activeFilterCount({ tab: "destroyed", throwawayOnly: true }), 1)
 })
 
@@ -269,7 +276,18 @@ test("test_tile_model", () => {
   assert.deepEqual(tile.mounts, { shown: ["gms@82ddc55"], more: 0 })
   assert.equal(tile.observed.text, "observed 3h ago")
   assert.equal(tile.mismatch, true)
+  assert.equal(tile.drift, true, "gms-recorder is the payload's one drifted card")
+  assert.equal(tile.dead, false, "gms-recorder is alive")
   assert.equal(tile.dimmed, false)
+  // OPS-28: drift is non-null, dead is liveness === "dead"; every other card is neither
+  assert.equal(core.tileModel(byName["old-ec2"]).dead, true, "old-ec2 was checked and is dead")
+  assert.equal(core.tileModel(byName["old-ec2"]).drift, false)
+  for (const card of cards) {
+    if (card.name !== "gms-recorder") assert.equal(core.tileModel(card).drift, false, card.name)
+    if (card.name !== "old-ec2") assert.equal(core.tileModel(card).dead, false, card.name)
+  }
+  assert.equal(core.tileModel({ name: "x", state: "running", liveness: "alive", drift: null }).drift, false)
+  assert.equal(core.tileModel({ name: "x", state: "running", liveness: "unknown" }).dead, false)
   // a purpose-less card reads as an empty string, never undefined
   assert.equal(core.tileModel({ name: "x", account: "a", region: "r", state: "running",
     type: "ec2" }).purpose, "")
@@ -311,11 +329,13 @@ test("test_nav_reducer", () => {
     return value
   }
   const start = deepFreeze({ tab: "all",
-    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false },
+    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false,
+      driftOnly: false },
     selected: null })
 
   assert.deepEqual(core.initialNav, { tab: "all",
-    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false },
+    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false,
+      driftOnly: false },
     selected: null })
 
   const tabbed = core.navReducer(start, { type: "setTab", tab: "running" })
@@ -331,7 +351,7 @@ test("test_nav_reducer", () => {
   assert.equal(core.navReducer(start, { type: "setType", value: "" }).filters.type, "")
   assert.equal(core.navReducer(start, { type: "setType", value: "gpu" }), start)
 
-  for (const key of ["staleOnly", "mismatchOnly", "throwawayOnly"]) {
+  for (const key of ["staleOnly", "mismatchOnly", "throwawayOnly", "driftOnly"]) {
     const once = core.navReducer(start, { type: "toggle", key })
     assert.equal(once.filters[key], true, key)
     const twice = core.navReducer(once, { type: "toggle", key })
@@ -345,7 +365,11 @@ test("test_nav_reducer", () => {
   { type: "toggle", key: "staleOnly" })
   const cleared = core.navReducer(dirty, { type: "clearFilters" })
   assert.deepEqual(cleared.filters, { type: "", staleOnly: false, mismatchOnly: false,
-    throwawayOnly: false })
+    throwawayOnly: false, driftOnly: false })
+  // OPS-28: Drift only is cleared like the other three
+  const drifting = core.navReducer(start, { type: "toggle", key: "driftOnly" })
+  assert.equal(drifting.filters.driftOnly, true)
+  assert.equal(core.navReducer(drifting, { type: "clearFilters" }).filters.driftOnly, false)
   assert.equal(cleared.tab, "running", "clearFilters keeps the tab")
 
   const selected = core.navReducer(cleared, { type: "select", name: "gms-recorder" })
@@ -358,7 +382,8 @@ test("test_nav_reducer", () => {
   // deep-freezing `start` means any write to it would throw in strict mode; the
   // reducer returned new objects all along, so the input is intact.
   assert.deepEqual(start, { tab: "all",
-    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false },
+    filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false,
+      driftOnly: false },
     selected: null })
 })
 

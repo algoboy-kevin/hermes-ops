@@ -173,7 +173,11 @@ def test_core_section_is_pure() -> None:
 #: duplicate "No cards yet." and its backticks; the diff against def6106 is exactly those two
 #: hunks. Any other core change must fail this test. Re-pinned a second time by the v0.1.0
 #: version bump (`const VERSION` is inside the core): that line is the only difference.
-CORE_SHA256 = "b5ff4991288131ccac98f93058d09b4030828e1016fa7dc04d81e54fd18a5055"
+#: Re-pinned a third time by OPS-28 (v0.2.0 page): `tileModel` gained drift/dead,
+#: `filterCards`/`activeFilterCount`/`initialNav`/`navReducer` gained `driftOnly`; nothing
+#: else in the core changed (five hunks: filterCards, activeFilterCount, tileModel,
+#: initialNav+NAV_KEYS, clearFilters).
+CORE_SHA256 = "9de18b8f5a3b2d7d3f2aa0fa0666a8dcf20a80c75dcd8a9e92b52feb6c327f2c"
 
 
 def core_bytes(text: str) -> bytes:
@@ -224,9 +228,10 @@ def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> Non
     assert "navigator.clipboard.writeText(" in segment, (
         "the one clipboard write must live inside `function copyText`"
     )
-    assert text.count("copyText(") == 3, (
-        "copyText is defined once and called by exactly the two dialogs (CardDialog and "
-        f"NewInstanceDialog); found {text.count('copyText(')} occurrences of `copyText(`"
+    assert text.count("copyText(") == 5, (
+        "copyText is defined once and called by exactly four places (CardDialog's edit copy, "
+        "NewInstanceDialog, the six action buttons, the untracked rows); found "
+        f"{text.count('copyText(')} occurrences of `copyText(`"
     )
 
 

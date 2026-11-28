@@ -305,6 +305,11 @@ const passthrough = (tagName) => (props) => createElement(tagName, props,
 const windowStub = {
   listeners: {},
   removed: [],
+  // R13's walk: the page may not open a window from any control it renders (no navigation).
+  opens: [],
+  open(...args) {
+    this.opens.push(args)
+  },
   addEventListener(type, handler) {
     if (!this.listeners[type]) this.listeners[type] = []
     this.listeners[type].push(handler)
@@ -677,6 +682,14 @@ route = registered.find((contribution) => contribution.area === "routes")
   const typeItem = (value) => byId("filter-type").find((node) => node.props["data-value"] === value)
   const toggleItem = (key) => byId("filter-toggle").find((node) => node.props["data-key"] === key)
 
+  // OPS-28: four condition toggles, Drift only right after Mismatch only
+  check(byId("filter-toggle").length === 4,
+    "R4: four condition toggles (got " + byId("filter-toggle").length + ")")
+  check(JSON.stringify(byId("filter-toggle").map((node) => node.props["data-key"])) ===
+    JSON.stringify(["staleOnly", "mismatchOnly", "driftOnly", "throwawayOnly"]),
+    "R4: the toggle order is stale, mismatch, drift, throwaway (got " +
+    JSON.stringify(byId("filter-toggle").map((node) => node.props["data-key"])) + ")")
+
   expectActive("R4 initial")
   await clickNode(typeItem("droplet"), "filter type droplet")
   filters.type = "droplet"
@@ -896,11 +909,20 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(byId("version-chip").length === 1, "R11: exactly one version chip")
   const syncish = all((node) => {
     const props = propsOf(node)
-    return props && /sync|refresh/i.test(String(props["data-testid"] || "") + String(props["aria-label"] || ""))
+    return props && /sync|refresh/i.test(String(props["aria-label"] || ""))
   })
   check(syncish.length === 1 && syncish[0].props["data-testid"] === "refresh",
     "R11: exactly one sync control on the page, the refresh icon (got " + JSON.stringify(syncish.map((node) => node.props["data-testid"])) + ")")
-  check(String(propsAt("refresh").title).includes("v0.2.0"), "R11: the sync icon's tooltip says cloud syncing arrives in v0.2.0")
+  // OPS-28 replaced the v0.2.0 promise with the stored-data line: the tooltip is the
+  // dialog model's refreshTitle, and the sync age now rides the notes banner.
+  const title = String(propsAt("refresh").title)
+  check(!title.includes("v0.2.0"), "R11: the sync icon's tooltip no longer promises cloud syncing in v0.2.0 (got " + JSON.stringify(title) + ")")
+  check(title === dialogModel.refreshTitle(CARDS.summary),
+    "R11: the refresh tooltip is dialogModel.refreshTitle(summary) (got " + JSON.stringify(title) + ")")
+  check(title.startsWith("Re-reads the cards (it does not sync the cloud)."),
+    "R11: the tooltip says the page does not sync the cloud (got " + JSON.stringify(title) + ")")
+  check(title.includes("last sync 1h ago"), "R11: the tooltip carries the same sync line (got " + JSON.stringify(title) + ")")
+  check(propsAt("refresh")["aria-label"] === "Refresh", "R11: the sync icon's aria-label stays Refresh")
   noRenderErrors("R11")
 }
 
@@ -1156,27 +1178,46 @@ route = registered.find((contribution) => contribution.area === "routes")
   await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
   const grid = one("actions-grid")
   check(Boolean(grid), "D6: the actions grid renders")
-  const inside = grid ? within(grid, "reserved-control") : []
-  check(inside.length === 6, "D6: six reserved controls inside actions-grid (got " + inside.length + ")")
+  const inside = grid ? within(grid, "action-button") : []
+  check(inside.length === 6, "D6: six action buttons inside actions-grid (got " + inside.length + ")")
   check(JSON.stringify(inside.map((node) => node.props["data-id"])) ===
     JSON.stringify(["sync", "check", "ssh", "tunnel", "start", "stop"]),
     "D6: the order is sync, check, ssh, tunnel, start, stop (got " +
     JSON.stringify(inside.map((node) => node.props["data-id"])) + ")")
-  check(JSON.stringify(inside.map((node) => node.props["data-requirement"])) ===
-    JSON.stringify(["R6", "R11", "R14", "R14", "R15", "R15"]), "D6: the requirements")
-  for (const node of inside) {
+  const fixture = JSON.parse(readFileSync(join(FIXTURES, "detail-gms-recorder.json"), "utf8"))
+  const models = dialogModel.actionButtons(fixture)
+  inside.forEach((node, index) => {
     const props = node.props
+    const model = models[index]
     const id = props["data-id"]
-    check(props.disabled === true, "D6: " + id + " is disabled")
-    check(props["aria-disabled"] === "true", "D6: " + id + " carries aria-disabled")
     check(props.type === "button", "D6: " + id + " is type=button")
-    check(props.title === "Available in v0.2.0", "D6: " + id + " carries the tooltip")
-    check(text(node).includes("v0.2.0"), "D6: " + id + " carries the badge")
+    check(text(node).includes(model.label), "D6: " + id + " carries its label " + model.label)
+    check(within(node, "reserved-badge").length === 0 && !text(node).includes("v0.2.0"),
+      "D6: " + id + " carries no v0.2.0 badge any more")
+    const icon = flatten(node).find((each) => each.props && each.props["data-icon"])
+    check(Boolean(icon) && icon.props["data-icon"] === model.icon,
+      "D6: " + id + " draws its own icon " + model.icon + " (got " + (icon && icon.props["data-icon"]) + ")")
     const handlers = Object.keys(props).filter((key) => key.startsWith("on") && typeof props[key] === "function")
-    check(handlers.length === 0, "D6: " + id + " has no handler (found " + JSON.stringify(handlers) + ")")
-  }
-  check(text(one("actions-hint")).trim() === "Planned for v0.2.0. These do nothing yet.",
-    "D6: the actions hint (got " + JSON.stringify(text(one("actions-hint"))) + ")")
+    if (model.command) {
+      check(props.disabled === undefined, "D6: " + id + " is enabled (it has a command)")
+      check(props["aria-disabled"] === undefined, "D6: " + id + " carries no aria-disabled when enabled")
+      check(props.title === model.command, "D6: " + id + " tooltips its command (got " + JSON.stringify(props.title) + ")")
+      check(typeof props.onClick === "function", "D6: " + id + " has a click handler")
+    } else {
+      check(props.disabled === true, "D6: " + id + " is disabled (the state forbids the verb)")
+      check(props["aria-disabled"] === "true", "D6: " + id + " carries aria-disabled")
+      check(props.title === model.reason, "D6: " + id + " tooltips the API's reason (got " + JSON.stringify(props.title) + ")")
+      check(handlers.length === 0, "D6: " + id + " has no handler (found " + JSON.stringify(handlers) + ")")
+    }
+  })
+  check(text(one("actions-hint")).trim() === dialogModel.EMPTY.actions,
+    "D6: the actions hint is dialogModel.EMPTY.actions (got " + JSON.stringify(text(one("actions-hint"))) + ")")
+  check(text(one("actions-hint")).trim() ===
+    "Copies the command: paste it in a terminal. The page never runs one.",
+    "D6: the hint says the page copies, never runs (got " + JSON.stringify(text(one("actions-hint"))) + ")")
+  // The ReservedButton component stays defined; the dialog no longer renders it.
+  check(byId("reserved-control").length === 0,
+    "D6: the dialog renders no reserved control any more (got " + byId("reserved-control").length + ")")
   const inDialog = new Set(flatten(one("card-dialog")))
   const outside = byId("reserved-control").filter((node) => !inDialog.has(node))
   check(outside.length === 0,
@@ -1303,9 +1344,11 @@ route = registered.find((contribution) => contribution.area === "routes")
   await open({})
   await clickNode(tileOf("gms-recorder"), "tile gms-recorder")
   const before = calls().length
-  const reserved = within(one("actions-grid"), "reserved-control")
-  check(reserved.length === 6, "D9: the dialog's six reserved controls are there to click")
-  for (const node of reserved) {
+  const navBefore = hostStub.last
+  const buttons = within(one("actions-grid"), "action-button")
+  check(buttons.length === 6, "D9: the dialog's six action buttons are there to click")
+  const enabledCount = buttons.filter((node) => typeof node.props.onClick === "function").length
+  for (const node of buttons) {
     const handler = node.props.onClick
     if (typeof handler === "function") {
       try {
@@ -1316,14 +1359,18 @@ route = registered.find((contribution) => contribution.area === "routes")
     }
   }
   await settle()
-  check(calls().length === before, "D9: the six dialog reserved controls asked for nothing (got " +
+  check(calls().length === before, "D9: the six dialog action buttons asked for nothing (got " +
     (calls().length - before) + ")")
-  check(clipboardWrites.length === 0, "D9: the reserved controls wrote nothing to the clipboard")
+  check(hostStub.last === navBefore, "D9: no action button navigated (host.last " + hostStub.last + ")")
+  check(clipboardWrites.length === enabledCount,
+    "D9: each enabled action button wrote its command exactly once (got " + clipboardWrites.length +
+    " for " + enabledCount + " enabled)")
   // the Copy button is the one other thing a user can press in the dialog: one clipboard
   // write, still no request
+  const afterActions = clipboardWrites.length
   await click("copy-command", "copy command")
   check(calls().length === before, "D9: Copy asks for nothing (got " + (calls().length - before) + ")")
-  check(clipboardWrites.length === 1, "D9: Copy wrote the command exactly once (got " +
+  check(clipboardWrites.length === afterActions + 1, "D9: Copy wrote the command exactly once (got " +
     clipboardWrites.length + ")")
   const wrong = recorded.filter((call) => call.method !== "GET" || !call.path.startsWith("/cards"))
   check(recorded.length > 0 && wrong.length === 0,
@@ -1446,8 +1493,246 @@ route = registered.find((contribution) => contribution.area === "routes")
   noRenderErrors("E3-E5")
 }
 
+// ============================================ A95 OPS-28: the stored-data page (render)
+{
+  await open({})
+  const banner = one("notes-banner")
+  check(Boolean(banner), "A95: the notes banner renders")
+  const line = within(banner, "sync-summary")
+  check(line.length === 1, "A95: the banner carries one sync-summary line (got " + line.length + ")")
+  const age = within(banner, "sync-age")[0]
+  check(Boolean(age) && text(age) === "last sync 1h ago",
+    "A95: the sync line reads 'last sync 1h ago' (got " + JSON.stringify(age && text(age)) + ")")
+  check(Boolean(age) && age.props["data-tone"] === "muted",
+    "A95: a fresh sync is muted (got " + (age && age.props["data-tone"]) + ")")
+  const attention = within(banner, "sync-attention")[0]
+  check(Boolean(attention) && text(attention) === "  |  2 untracked  |  1 drifted",
+    "A95: the attention parts are joined by '  |  ' after the sync line (got " +
+    JSON.stringify(attention && text(attention)) + ")")
+  const bannerIds = flatten(banner).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
+  check(bannerIds.indexOf("fleet-summary") >= 0 &&
+    bannerIds.indexOf("fleet-summary") < bannerIds.indexOf("sync-summary"),
+    "A95: the sync line follows the unchanged fleet line (got " + JSON.stringify(bannerIds) + ")")
+
+  // the drifted tile and the dead tile
+  check(byId("chip-drift").length === 1, "A95: exactly one DRIFT chip (got " + byId("chip-drift").length + ")")
+  const driftChip = within(tileOf("gms-recorder"), "chip-drift")[0]
+  check(Boolean(driftChip) && text(driftChip) === "DRIFT",
+    "A95: the drifted tile carries DRIFT (got " + JSON.stringify(driftChip && text(driftChip)) + ")")
+  check(Boolean(driftChip) && (driftChip.props.style || {}).color === "#d29922",
+    "A95: the DRIFT chip is amber (got " + JSON.stringify(driftChip && driftChip.props.style) + ")")
+  check(Boolean(driftChip) && (driftChip.props.style || {}).fontWeight === 600,
+    "A95: the DRIFT chip uses the mismatch chip's weight")
+  check(byId("chip-dead").length === 1, "A95: exactly one dead mark (got " + byId("chip-dead").length + ")")
+  const deadChip = within(tileOf("old-ec2"), "chip-dead")[0]
+  check(Boolean(deadChip) && text(deadChip) === "dead",
+    "A95: the dead tile carries 'dead' (got " + JSON.stringify(deadChip && text(deadChip)) + ")")
+  check(Boolean(deadChip) && (deadChip.props.style || {}).color ===
+    "var(--ui-text-quaternary, var(--muted-foreground))",
+    "A95: the dead mark is muted (got " + JSON.stringify(deadChip && deadChip.props.style) + ")")
+  const gmsIds = flatten(tileOf("gms-recorder")).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
+  check(gmsIds.indexOf("chip-mismatch") + 1 === gmsIds.indexOf("chip-drift"),
+    "A95: DRIFT follows MISMATCH (got " + JSON.stringify(gmsIds) + ")")
+  const oldIds = flatten(tileOf("old-ec2")).map((node) => (propsOf(node) || {})["data-testid"]).filter(Boolean)
+  check(oldIds.indexOf("chip-observed") + 1 === oldIds.indexOf("chip-dead"),
+    "A95: the dead mark follows the observed chip (got " + JSON.stringify(oldIds) + ")")
+  check(within(tileOf("gms-recorder"), "chip-dead").length === 0, "A95: an alive tile has no dead mark")
+  for (const name of ["quiet-box", "draft-box", "gone-box", "naked-run", "many-mounts"]) {
+    check(within(tileOf(name), "chip-drift").length === 0, "A95: " + name + " is not drifted")
+    check(within(tileOf(name), "chip-dead").length === 0, "A95: " + name + " is not dead")
+  }
+
+  // the untracked list, below the grid and independent of the tab and the filters
+  const section = one("untracked-section")
+  check(Boolean(section), "A95: the untracked section renders")
+  const label = within(section, "untracked-label")[0]
+  check(Boolean(label) && text(label).trim() === "Untracked (2)",
+    "A95: the label is Untracked (N) with the full count (got " + JSON.stringify(label && text(label)) + ")")
+  const rows = within(section, "untracked-row")
+  check(rows.length === 2, "A95: one row per untracked instance (got " + rows.length + ")")
+  const rowLabels = rows.map((row) => text(within(row, "untracked-row-label")[0]))
+  check(rowLabels[0] === "d-900  droplet prod/ap-southeast-1  s-1vcpu-1gb  stopped  -",
+    "A95: the first row label (got " + JSON.stringify(rowLabels[0]) + ")")
+  check(rowLabels[1] === "i-900  ec2 prod/ap-southeast-1  t3.micro  running  $0.01/day",
+    "A95: the second row label (got " + JSON.stringify(rowLabels[1]) + ")")
+  const copies = within(section, "untracked-copy")
+  check(copies.length === 2, "A95: one copy button per row (got " + copies.length + ")")
+  check(copies.every((node) => String(node.props.title).includes("<name>")),
+    "A95: the copy tooltip says the owner picks the name")
+  check(within(section, "untracked-more").length === 0, "A95: two rows fit the limit, so no more line")
+  const beforeCopy = calls().length
+  const navBeforeCopy = hostStub.last
+  await clickNode(copies[0], "A95 untracked copy")
+  check(clipboardWrites.length === 1 && clipboardWrites[0] === "hermes ops adopt d-900 <name>",
+    "A95: the copy button writes the adopt command (got " + JSON.stringify(clipboardWrites) + ")")
+  check(calls().length === beforeCopy, "A95: the untracked copy made no request")
+  check(hostStub.last === navBeforeCopy, "A95: the untracked copy did not navigate")
+  const copiedIcon = flatten(within(one("untracked-section"), "untracked-copy")[0])
+    .find((node) => node.props && node.props["data-icon"])
+  check(Boolean(copiedIcon) && copiedIcon.props["data-icon"] === "check",
+    "A95: the copied row shows the check icon (got " + (copiedIcon && copiedIcon.props["data-icon"]) + ")")
+
+  // Drift only, then Clear filters
+  const toggle = (key) => byId("filter-toggle").find((node) => node.props["data-key"] === key)
+  check(Boolean(toggle("driftOnly")) && text(toggle("driftOnly")).includes("Drift only"),
+    "A95: the funnel carries a Drift only toggle")
+  await clickNode(toggle("driftOnly"), "filter driftOnly")
+  check(JSON.stringify(tileNames()) === JSON.stringify(["gms-recorder"]),
+    "A95: Drift only leaves the drifted card (got " + JSON.stringify(tileNames()) + ")")
+  check(Number(propsAt("filter-button")["data-active-count"]) === 1, "A95: Drift only counts as one filter")
+  check(byId("filter-dot").length === 1, "A95: the funnel dot lights up")
+  check(within(one("untracked-section"), "untracked-row").length === 2,
+    "A95: the untracked section ignores the filters")
+  await click("filter-clear", "clear filters")
+  check(tiles().length === 7, "A95: Clear filters restores the seven tiles (got " + tiles().length + ")")
+  check(Number(propsAt("filter-button")["data-active-count"]) === 0, "A95: Clear filters resets the funnel")
+  // and it ignores the status tab too
+  await clickNode(chipOf("destroyed"), "chip destroyed")
+  check(JSON.stringify(tileNames()) === JSON.stringify(["gone-box"]), "A95: the destroyed tab shows gone-box")
+  check(within(one("untracked-section"), "untracked-row").length === 2,
+    "A95: the untracked section ignores the status tab")
+  await clickNode(chipOf("all"), "chip all")
+  noRenderErrors("A95")
+
+  // a fresh store: never synced, amber, no untracked section
+  await open({ cardsPayload: EMPTY })
+  const emptyAge = within(one("notes-banner"), "sync-age")[0]
+  check(Boolean(emptyAge) && text(emptyAge) === "never synced: hermes ops sync",
+    "A95: an empty store says never synced (got " + JSON.stringify(emptyAge && text(emptyAge)) + ")")
+  check(Boolean(emptyAge) && emptyAge.props["data-tone"] === "amber",
+    "A95: never synced is amber (got " + (emptyAge && emptyAge.props["data-tone"]) + ")")
+  check(within(one("notes-banner"), "sync-attention").length === 0,
+    "A95: an empty store has no attention parts")
+  check(one("untracked-section") === undefined, "A95: an empty store has no untracked section")
+  noRenderErrors("A95 empty")
+
+  // a stale sync: same text, amber
+  await open({ cardsPayload: { ...CARDS,
+    summary: { ...CARDS.summary, sync: { ...CARDS.summary.sync, stale: true } } } })
+  const staleAge = within(one("notes-banner"), "sync-age")[0]
+  check(Boolean(staleAge) && staleAge.props["data-tone"] === "amber",
+    "A95: a stale sync is amber (got " + (staleAge && staleAge.props["data-tone"]) + ")")
+  check(Boolean(staleAge) && text(staleAge) === "last sync 1h ago",
+    "A95: stale changes the tone, not the text (got " + JSON.stringify(staleAge && text(staleAge)) + ")")
+  noRenderErrors("A95 stale")
+
+  // an older payload: none of the new keys, no new lines, no crash
+  const oldCards = CARDS.cards.map((card) => {
+    const copy = { ...card }
+    delete copy.drift
+    delete copy.liveness
+    delete copy.checked_at
+    return copy
+  })
+  const olderPayload = {
+    cards: oldCards,
+    summary: {
+      by_state: CARDS.summary.by_state,
+      cards_total: CARDS.summary.cards_total,
+      fleet_dollars_per_day: CARDS.summary.fleet_dollars_per_day,
+      unpriced: CARDS.summary.unpriced,
+      stale: CARDS.summary.stale
+    }
+  }
+  await open({ cardsPayload: olderPayload })
+  check(tiles().length === 7, "A95: an older payload still draws the seven tiles (got " + tiles().length + ")")
+  check(one("notes-banner") !== undefined, "A95: the banner still renders for an older payload")
+  check(one("sync-summary") === undefined, "A95: an older payload draws no sync line")
+  check(one("untracked-section") === undefined, "A95: an older payload draws no untracked section")
+  check(byId("chip-drift").length === 0 && byId("chip-dead").length === 0,
+    "A95: an older payload draws neither new chip")
+  check(String(propsAt("refresh").title) === "Re-reads the cards (it does not sync the cloud).",
+    "A95: before any sync data the tooltip is the bare promise (got " +
+    JSON.stringify(propsAt("refresh").title) + ")")
+  noRenderErrors("A95 older")
+
+  // before the first payload the tooltip carries no sync text either
+  await open({ neverResolve: true })
+  check(String(propsAt("refresh").title) === "Re-reads the cards (it does not sync the cloud).",
+    "A95: the tooltip before the first payload (got " + JSON.stringify(propsAt("refresh").title) + ")")
+  noRenderErrors("A95 pre-payload")
+}
+
+// ============================================= A97 OPS-28: the copy-command buttons
+{
+  for (const name of ["gms-recorder", "old-ec2"]) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURES, "detail-" + name + ".json"), "utf8"))
+    const models = dialogModel.actionButtons(fixture)
+    await open({})
+    await clickNode(tileOf(name), "A97 tile " + name)
+    check(within(one("actions-grid"), "action-button").length === 6,
+      "A97: " + name + " draws six action buttons")
+    const callsBefore = calls().length
+    const navBefore = hostStub.last
+    for (let index = 0; index < models.length; index += 1) {
+      const model = models[index]
+      const node = within(one("actions-grid"), "action-button")[index]
+      check(Boolean(node) && node.props["data-id"] === model.id,
+        "A97: " + name + " button " + index + " is " + model.id)
+      if (!model.command) {
+        check(node.props.disabled === true, "A97: " + name + " " + model.id + " is disabled")
+        check(node.props.title === model.reason,
+          "A97: " + name + " " + model.id + " tooltips the API's reason (got " +
+          JSON.stringify(node.props.title) + ")")
+        check(!("onClick" in node.props),
+          "A97: a disabled button carries no onClick at all (" + model.id + ")")
+        check(node.props["aria-disabled"] === "true", "A97: " + name + " " + model.id + " carries aria-disabled")
+        continue
+      }
+      const before = clipboardWrites.length
+      await clickNode(node, "A97 " + name + " " + model.id)
+      check(clipboardWrites.length === before + 1 && clipboardWrites[before] === model.command,
+        "A97: " + model.id + " is the one clipboard write, exactly its command (got " +
+        JSON.stringify(clipboardWrites.slice(before)) + ")")
+      const fresh = within(one("actions-grid"), "action-button")[index]
+      const icon = flatten(fresh).find((each) => each.props && each.props["data-icon"])
+      check(Boolean(icon) && icon.props["data-icon"] === "check",
+        "A97: " + model.id + " shows the check icon after its copy (got " +
+        (icon && icon.props["data-icon"]) + ")")
+      // every other button keeps its own icon: one copied state, not all six
+      const checked = within(one("actions-grid"), "action-button").filter((item) =>
+        flatten(item).some((each) => each.props && each.props["data-icon"] === "check"))
+      check(checked.length === 1 && checked[0].props["data-id"] === model.id,
+        "A97: exactly one button shows the check icon, the one just copied (got " +
+        JSON.stringify(checked.map((item) => item.props["data-id"])) + ")")
+      check(node.props.disabled === undefined,
+        "A97: an enabled button is not disabled")
+    }
+    check(calls().length === callsBefore, "A97: " + name + " action buttons made no request (got " +
+      (calls().length - callsBefore) + ")")
+    check(hostStub.last === navBefore, "A97: " + name + " action buttons did not navigate")
+    check(byId("dialog-backdrop").length === 1 && one("card-dialog") !== undefined,
+      "A97: the dialog stays open after the copies")
+    noRenderErrors("A97 " + name)
+  }
+}
+
 // ==================================================== R13 read-only walk, R14 no errors
 {
+  // OPS-28 extends the walk: every action button and every untracked copy button is clicked,
+  // and the whole walk must stay GET-only and navigate nowhere.
+  const navBefore = hostStub.last
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "R13 tile gms-recorder")
+  const beforeWalk = calls().length
+  for (const node of within(one("actions-grid"), "action-button")) {
+    if (typeof node.props.onClick === "function") {
+      node.props.onClick({ preventDefault() {}, stopPropagation() {} })
+    }
+  }
+  await settle()
+  for (const node of byId("untracked-copy")) {
+    if (typeof node.props.onClick === "function") {
+      node.props.onClick({ preventDefault() {}, stopPropagation() {} })
+    }
+  }
+  await settle()
+  check(calls().length === beforeWalk, "R13: the action and untracked-copy walk asked for nothing (got " +
+    (calls().length - beforeWalk) + ")")
+  check(hostStub.last === navBefore, "R13: the walk navigated nowhere (host.last " + hostStub.last + ")")
+  check(windowStub.opens.length === 0,
+    "R13: the walk opened no window (window.open calls: " + windowStub.opens.length + ")")
+
   check(recorded.length > 0, "R13: the walk recorded requests")
   const wrong = recorded.filter((call) => call.method !== "GET" || !call.path.startsWith("/cards"))
   check(wrong.length === 0, "R13: every request is a GET under /cards (offenders: " +

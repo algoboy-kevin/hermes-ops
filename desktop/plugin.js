@@ -122,6 +122,7 @@ function filterCards(cards, filters) {
     if (options.staleOnly && !card.stale) return false
     if (options.mismatchOnly && !hasMismatch(card)) return false
     if (options.throwawayOnly && card.keep !== "throwaway") return false
+    if (options.driftOnly && (card.drift === null || card.drift === undefined)) return false
     return true
   })
 }
@@ -134,6 +135,7 @@ function activeFilterCount(filters) {
   if (options.staleOnly) count += 1
   if (options.mismatchOnly) count += 1
   if (options.throwawayOnly) count += 1
+  if (options.driftOnly) count += 1
   return count
 }
 
@@ -227,6 +229,8 @@ function tileModel(card) {
     mounts: mountChips(card),
     observed: observedChip(card),
     mismatch: hasMismatch(card),
+    drift: card.drift !== null && card.drift !== undefined,
+    dead: card.liveness === "dead",
     dimmed: state === "destroyed"
   }
 }
@@ -266,11 +270,12 @@ function shouldRefetch(loadedAtMs, nowMs, afterMs = STALE_REFETCH_MS) {
 
 const initialNav = Object.freeze({
   tab: "all",
-  filters: Object.freeze({ type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false }),
+  filters: Object.freeze({ type: "", staleOnly: false, mismatchOnly: false,
+    driftOnly: false, throwawayOnly: false }),
   selected: null
 })
 
-const NAV_KEYS = ["staleOnly", "mismatchOnly", "throwawayOnly"]
+const NAV_KEYS = ["staleOnly", "mismatchOnly", "driftOnly", "throwawayOnly"]
 const FILTER_TYPES = ["", "ec2", "droplet"]
 
 /** The page's nav state: tab, funnel filters and the open card. Never mutates. */
@@ -290,7 +295,8 @@ function navReducer(state, action) {
     case "clearFilters":
       return {
         ...current,
-        filters: { type: "", staleOnly: false, mismatchOnly: false, throwawayOnly: false }
+        filters: { type: "", staleOnly: false, mismatchOnly: false,
+          driftOnly: false, throwawayOnly: false }
       }
     case "select":
       return { ...current, selected: next.name }
@@ -363,7 +369,7 @@ const EMPTY = {
   notes: (name) => "No notes yet. The agent adds them with `hermes ops set " + name + " --notes ...`.",
   mounts: "No product recorded on this card.",
   activity: "No activity yet.",
-  actions: "Planned for v0.2.0. These do nothing yet."
+  actions: "Copies the command: paste it in a terminal. The page never runs one."
 }
 
 /** A read-only page's "-": null, undefined and "" all read as the same empty. */
@@ -567,6 +573,111 @@ function versionLabel(version) {
   return "v" + version
 }
 
+/** The Refresh button's own promise: the page re-reads, it never syncs the cloud. */
+const REFRESH_TITLE = "Re-reads the cards (it does not sync the cloud)."
+
+/** The adopt command keeps the literal <name>: the row's tooltip says the owner fills it. */
+const ADOPT_TOOLTIP = "Copies the adopt command. Replace <name> with the card name you choose."
+
+/**
+ * "never", "just now", "42m", "3h", "2d" — the same buckets as the core's formatAge, copied
+ * here because this section is self-contained (one node test pins the two together).
+ */
+function ageText(seconds) {
+  if (seconds === null || seconds === undefined) return "never"
+  const value = Number(seconds)
+  if (!Number.isFinite(value)) return "never"
+  if (value < 60) return "just now"
+  if (value < 3600) return Math.floor(value / 60) + "m"
+  if (value < 86400) return Math.floor(value / 3600) + "h"
+  return Math.floor(value / 86400) + "d"
+}
+
+/**
+ * The banner's sync line (R38): `last sync 3h ago`, `last sync just now`, or the command that
+ * makes a fresh store sync. `tone` is amber when the store says the sync is stale.
+ */
+function syncLine(summary) {
+  const sync = summary ? summary.sync : null
+  const age = sync ? sync.age_s : null
+  if (!sync || age === null || age === undefined || !Number.isFinite(Number(age))) {
+    return { text: "never synced: hermes ops sync", tone: "amber" }
+  }
+  const text = Number(age) < 60 ? "just now" : ageText(age) + " ago"
+  return { text: "last sync " + text, tone: sync.stale ? "amber" : "muted" }
+}
+
+/** What needs a look before the tiles: "2 untracked", "1 drifted"; nothing at zero. */
+function attentionParts(summary) {
+  const current = summary || {}
+  const parts = []
+  if (current.untracked > 0) parts.push(current.untracked + " untracked")
+  if (current.drifted > 0) parts.push(current.drifted + " drifted")
+  return parts
+}
+
+/** "$0.01/day"; the dash when the instance has no stored rate. */
+function untrackedMoney(value) {
+  if (value === null || value === undefined) return DASH
+  return "$" + Number(value).toFixed(2) + "/day"
+}
+
+/**
+ * The untracked instances (R38), in the order the API sent them: one row per instance, up to
+ * `limit` of them, plus how many sit beyond the fold. No control, just what the API saw.
+ */
+function untrackedRows(list, limit = 20) {
+  const rows = Array.isArray(list) ? list : []
+  const max = Number.isFinite(Number(limit)) ? Math.max(0, Number(limit)) : 20
+  const picked = rows.slice(0, max).map((row) => {
+    const id = String(row.provider_id)
+    return {
+      key: id,
+      label: id + "  " + shown(row.provider) + " " + shown(row.account) + "/" + shown(row.region) +
+        "  " + shown(row.size) + "  " + shown(row.state) + "  " + untrackedMoney(row.dollars_per_day),
+      command: "hermes ops adopt " + id + " <name>",
+      title: ADOPT_TOOLTIP
+    }
+  })
+  return { rows: picked, more: Math.max(0, rows.length - picked.length) }
+}
+
+//: The six actions in S5 section 3's order, with the commands key each verb reads. Copied from
+//: the core's RESERVED.dialog (this section may not reference the core's exports).
+const ACTION_BUTTONS = [
+  { id: "sync", label: "Sync", icon: "sync", key: "sync" },
+  { id: "check", label: "Check", icon: "pulse", key: "check" },
+  { id: "ssh", label: "SSH", icon: "terminal", key: "ssh" },
+  { id: "tunnel", label: "Tunnel", icon: "plug", key: "tunnel" },
+  { id: "start", label: "Start", icon: "play", key: "start_plan" },
+  { id: "stop", label: "Stop", icon: "debug-stop", key: "stop_plan" }
+]
+
+const NO_COMMANDS = "not available from this API"
+
+/**
+ * The six action buttons (R39): each carries the command the API offers, or the reason the
+ * state forbids the verb. A detail from an older API carries no `commands` at all, and then
+ * every button reads `not available from this API`.
+ */
+function actionButtons(detail) {
+  const payload = detail || {}
+  const commands = payload.commands || null
+  const unavailable = payload.unavailable || {}
+  return ACTION_BUTTONS.map((entry) => {
+    const raw = commands ? commands[entry.key] : null
+    const command = raw === undefined || raw === null || raw === "" ? null : raw
+    const reason = command ? null : (commands ? (unavailable[entry.key] || null) : NO_COMMANDS)
+    return { id: entry.id, label: entry.label, icon: entry.icon, command, reason }
+  })
+}
+
+/** The Refresh tooltip: the page's promise, then the same line the banner shows. */
+function refreshTitle(summary) {
+  if (!summary || summary.sync === undefined) return REFRESH_TITLE
+  return REFRESH_TITLE + " " + syncLine(summary).text
+}
+
 export const dialogModel = {
   DASH,
   EMPTY,
@@ -579,7 +690,15 @@ export const dialogModel = {
   isCloseKey,
   BANNER_TEXT,
   NEW_INSTANCE,
-  versionLabel
+  versionLabel,
+  REFRESH_TITLE,
+  ADOPT_TOOLTIP,
+  ageText,
+  syncLine,
+  attentionParts,
+  untrackedRows,
+  actionButtons,
+  refreshTitle
 }
 // ===== end dialog model =====
 
@@ -653,7 +772,7 @@ function HeaderBand() {
  * The Cards row (S5 section 1): the tab strip on the left; at the right end Refresh, then the
  * blue New instance button, like the kanban board's New task.
  */
-function CardsRow({ count, onRefresh, onNew }) {
+function CardsRow({ count, summary, onRefresh, onNew }) {
   return h("div", {
     "data-testid": "cards-row",
     style: { display: "flex", alignItems: "center", gap: 8 }
@@ -665,7 +784,7 @@ function CardsRow({ count, onRefresh, onNew }) {
         variant: "ghost",
         "data-testid": "refresh",
         "aria-label": "Refresh",
-        title: "Refresh the cards (syncing with the cloud arrives in v0.2.0)",
+        title: dialogModel.refreshTitle(summary),
         className: "gap-1 text-xs",
         onClick: onRefresh
       }, h(Codicon, { name: "refresh", size: "0.8rem" })),
@@ -681,10 +800,17 @@ function CardsRow({ count, onRefresh, onNew }) {
 
 /**
  * The notes banner (S5 section 1): like the kanban board's "You don't run the cards" note.
- * It holds the fleet cost line; `Got it` hides it for the open session (no storage).
+ * It holds the fleet cost line and, when the payload carries stored-data facts, the sync age
+ * with the untracked and drifted counts (R38); `Got it` hides it for the open session
+ * (no storage).
  */
 function NotesBanner({ payload, onDismiss }) {
-  const parts = payload && payload.summary ? core.fleetParts(payload.summary) : null
+  const summary = payload && payload.summary ? payload.summary : null
+  const parts = summary ? core.fleetParts(summary) : null
+  // The sync line renders when the payload HAS a sync fact (a fresh store sends it as null,
+  // and says "never synced"); an older payload without the key gets no new line at all.
+  const sync = summary && summary.sync !== undefined ? dialogModel.syncLine(summary) : null
+  const attention = sync ? dialogModel.attentionParts(summary) : []
   return h("div", {
     "data-testid": "notes-banner",
     style: {
@@ -699,6 +825,23 @@ function NotesBanner({ payload, onDismiss }) {
         "data-parts": parts.join(" | "),
         style: { marginTop: 6, fontWeight: 600, fontVariantNumeric: "tabular-nums" }
       }, parts.join("  |  "))
+      : null,
+    sync
+      ? h("div", {
+        "data-testid": "sync-summary",
+        style: { marginTop: 4, fontSize: 12, fontVariantNumeric: "tabular-nums" }
+      },
+        h("span", {
+          "data-testid": "sync-age",
+          "data-tone": sync.tone,
+          style: { color: sync.tone === "amber" ? "#d29922" : UI.quaternary }
+        }, sync.text),
+        attention.length
+          ? h("span", {
+            "data-testid": "sync-attention",
+            style: { color: UI.quaternary }
+          }, "  |  " + attention.join("  |  "))
+          : null)
       : null,
     h("button", {
       type: "button",
@@ -856,7 +999,7 @@ function FilterMenu({ filters, onType, onToggle, onClear }) {
       h(DropdownMenuSeparator, null),
 
       [["staleOnly", "Stale only"], ["mismatchOnly", "Mismatch only"],
-        ["throwawayOnly", "Throwaway only"]].map(([key, label]) => {
+        ["driftOnly", "Drift only"], ["throwawayOnly", "Throwaway only"]].map(([key, label]) => {
         const active = Boolean(filters[key])
         return h(DropdownMenuItem, {
           key,
@@ -960,16 +1103,72 @@ function Tile({ card, onSelect }) {
         "data-tone": model.observed.tone,
         style: { color: model.observed.tone === "warn" ? "#d29922" : UI.quaternary }
       }, model.observed.text),
+      model.dead
+        ? h("span", { "data-testid": "chip-dead", style: { color: UI.quaternary } }, "dead")
+        : null,
       model.mismatch
         ? h("span", { "data-testid": "chip-mismatch", style: { color: "#f85149", fontWeight: 600 } },
           "MISMATCH")
+        : null,
+      model.drift
+        ? h("span", { "data-testid": "chip-drift", style: { color: "#d29922", fontWeight: 600 } },
+          "DRIFT")
         : null))
 }
 
 /**
+ * The untracked list (R38): what the cloud holds and the store does not track yet. It sits
+ * below the grid and outside the tab and the funnel, because it is a fact about the account,
+ * not about the Cards view. Its one control copies the adopt command through the shared
+ * copyText; nothing here asks the API anything.
+ */
+function UntrackedSection({ list }) {
+  const { rows, more } = dialogModel.untrackedRows(list)
+  const [copied, setCopied] = useState("")
+  const total = Array.isArray(list) ? list.length : 0
+  return h("div", {
+    "data-testid": "untracked-section",
+    style: { marginTop: 16, display: "flex", flexDirection: "column", gap: 2 }
+  },
+    h("div", { "data-testid": "untracked-label", style: { ...sectionLabel, marginBottom: 2 } },
+      "Untracked (" + total + ")"),
+    rows.map((row) => h("div", {
+      key: row.key,
+      "data-testid": "untracked-row",
+      "data-key": row.key,
+      style: {
+        display: "flex", alignItems: "center", gap: 8, padding: "3px 0",
+        borderTop: "1px solid " + UI.stroke
+      }
+    },
+      h("span", {
+        "data-testid": "untracked-row-label",
+        style: {
+          ...mono, fontSize: 11, flex: 1, minWidth: 0, wordBreak: "break-word", color: UI.text
+        }
+      }, row.label),
+      h("button", {
+        type: "button",
+        "data-testid": "untracked-copy",
+        "data-key": row.key,
+        "aria-label": "copy adopt command",
+        title: row.title,
+        onClick: () => setCopied(copyText(row.command) ? row.key : ""),
+        style: {
+          display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
+          borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
+        }
+      }, h(Codicon, { name: copied === row.key ? "check" : "copy", size: "0.8rem" })))),
+    more > 0
+      ? h("div", { "data-testid": "untracked-more", style: { ...mutedText, marginTop: 2 } },
+        "+" + more + " more: hermes ops sync")
+      : null)
+}
+
+/**
  * The card dialog (S5 section 3): the card on the left — title, notes, mounts, activity —
- * and its facts, edit command and the reserved v0.2.0 actions on the right, read-only. It
- * reads ONE `GET /cards/{name}`; the Copy button is the only other side effect.
+ * and its facts, edit command and the six copy-command actions on the right, read-only. It
+ * reads ONE `GET /cards/{name}`; a Copy button is the only other side effect.
  *
  * Geometry follows the product page's DocModal; every string comes from `dialogModel`
  * above, so the dialog cannot invent a fact.
@@ -979,6 +1178,7 @@ function CardDialog({ ctx, name, onClose }) {
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [copiedAction, setCopiedAction] = useState("")
   const command = (detail && detail.command) || ""
 
   // One GET per (ctx, name). `alive` is false once this run is over, so a late answer for
@@ -1022,6 +1222,7 @@ function CardDialog({ ctx, name, onClose }) {
   const mounts = detail ? dialogModel.mountRows(detail.card) : []
   const activity = detail ? dialogModel.logRows(detail.log, nowMs) : []
   const footer = detail ? dialogModel.logFooter(name, activity.length, detail.log_total) : ""
+  const actions = detail ? dialogModel.actionButtons(detail) : []
 
   return h("div", {
     "data-testid": "dialog-backdrop",
@@ -1255,7 +1456,35 @@ function CardDialog({ ctx, name, onClose }) {
               h("div", {
                 "data-testid": "actions-grid",
                 style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }
-              }, core.RESERVED.dialog.map((item) => h(ReservedButton, { key: item.id, item })))))
+              }, actions.map((button) => {
+                // R39: an available verb copies its command; the state's own reason is the
+                // tooltip of the ones it forbids, and those get no handler at all.
+                const enabled = Boolean(button.command)
+                const props = {
+                  key: button.id,
+                  type: "button",
+                  "data-testid": "action-button",
+                  "data-id": button.id,
+                  title: enabled ? button.command : (button.reason || ""),
+                  className: "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                  style: {
+                    border: "1px solid " + UI.stroke,
+                    background: "transparent",
+                    cursor: enabled ? "pointer" : "not-allowed",
+                    opacity: enabled ? 1 : 0.6,
+                    color: enabled ? UI.text : UI.tertiary
+                  }
+                }
+                if (enabled) {
+                  props.onClick = () => setCopiedAction(copyText(button.command) ? button.id : "")
+                } else {
+                  props.disabled = true
+                  props["aria-disabled"] = "true"
+                }
+                return h("button", props,
+                  h(Codicon, { name: copiedAction === button.id ? "check" : button.icon, size: "0.8rem" }),
+                  h("span", { className: "whitespace-nowrap" }, button.label))
+              }))))
           : null)))
 }
 
@@ -1414,6 +1643,9 @@ function OpsPage({ ctx }) {
     : []
   const error = payload ? "" : failure
   const refreshError = payload ? failure : ""
+  // The untracked instances are a fact about the account, not about the Cards view: the
+  // section ignores the tab and the filters (R38).
+  const untracked = payload && Array.isArray(payload.untracked) ? payload.untracked : []
 
   const content = () => {
     if (error) {
@@ -1465,6 +1697,7 @@ function OpsPage({ ctx }) {
     h("div", { className: "flex min-h-0 flex-1 flex-col gap-2 px-3 pb-2 pt-4" },
       h(CardsRow, {
         count: cards ? cards.length : 0,
+        summary: payload ? payload.summary : null,
         onRefresh: load,
         onNew: () => setCreating(true)
       }),
@@ -1488,7 +1721,9 @@ function OpsPage({ ctx }) {
           "Refresh failed: " + refreshError)
         : null,
       h("div", { className: "flex min-h-0 flex-1 gap-3" },
-        h("div", { className: "flex-1 min-w-0 overflow-auto" }, content()))),
+        h("div", { className: "flex-1 min-w-0 overflow-auto" },
+          content(),
+          untracked.length ? h(UntrackedSection, { list: untracked }) : null))),
 
     nav.selected
       ? h(CardDialog, { ctx, name: nav.selected, onClose: () => dispatch({ type: "close" }) })

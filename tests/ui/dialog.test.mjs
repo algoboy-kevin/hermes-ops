@@ -55,6 +55,7 @@ const many = readFixture("detail-many-mounts.json")
 const draft = readFixture("detail-draft-box.json")
 const naked = readFixture("detail-naked-run.json")
 const gone = readFixture("detail-gone-box.json")
+const old = readFixture("detail-old-ec2.json")
 
 /** The fixtures' frozen clock. */
 const NOW = Date.parse("2026-11-27T12:00:00Z")
@@ -244,7 +245,8 @@ test("test_empty_texts", () => {
   assert.ok(notes.includes("No notes yet"), notes)
   assert.equal(EMPTY.mounts, "No product recorded on this card.")
   assert.equal(EMPTY.activity, "No activity yet.")
-  assert.equal(EMPTY.actions, "Planned for v0.2.0. These do nothing yet.")
+  assert.equal(EMPTY.actions,
+    "Copies the command: paste it in a terminal. The page never runs one.")
 })
 
 // ------------------------------------------------------------- INCARNATIONS (parent)
@@ -293,4 +295,203 @@ test("test_plain_text_strings_carry_no_markdown_backticks", () => {
     dialogModel.NEW_INSTANCE.command, dialogModel.NEW_INSTANCE.hint]) {
     assert.ok(!text.includes("`"), text)
   }
+})
+
+// ================================================= OPS-28 (R38, R39): the stored-data lines
+/* The dialog model gained five pure functions: the banner's sync line and attention parts, the
+ * untracked rows, the six action buttons and the Refresh tooltip. The cards payload is the one
+ * the real API produced; the core section is cut the same way core.test.mjs cuts it, because
+ * the sync line must use the SAME age buckets as core.formatAge without referencing it. */
+
+const cardsPayload = readFixture("cards.json")
+
+const CORE_BEGIN = "// ===== core (pure, exported for tests) ====="
+const CORE_END = "// ===== end core ====="
+const coreTmp = path.join(os.tmpdir(), `ops-core-for-dialog-${process.pid}-${Date.now()}.mjs`)
+{
+  const lines = fs.readFileSync(PLUGIN, "utf8").split("\n")
+  const start = lines.indexOf(CORE_BEGIN)
+  const stop = lines.indexOf(CORE_END)
+  assert.ok(start !== -1 && stop > start, "desktop/plugin.js has one core section")
+  fs.writeFileSync(coreTmp, lines.slice(start + 1, stop).join("\n") + "\n", "utf8")
+}
+after(() => fs.rmSync(coreTmp, { force: true }))
+const { core } = await import(pathToFileURL(coreTmp).href)
+
+// ---------------------------------------------------------------- syncLine
+test("test_sync_line", () => {
+  const { syncLine } = dialogModel
+  const never = { text: "never synced: hermes ops sync", tone: "amber" }
+  assert.deepEqual(syncLine(null), never)
+  assert.deepEqual(syncLine(undefined), never)
+  assert.deepEqual(syncLine({}), never)
+  assert.deepEqual(syncLine({ sync: null }), never)
+  // the fixture store synced 3600 s before the frozen clock, and it is fresh
+  assert.equal(cardsPayload.summary.sync.age_s, 3600)
+  assert.equal(cardsPayload.summary.sync.stale, false)
+  assert.deepEqual(syncLine(cardsPayload.summary), { text: "last sync 1h ago", tone: "muted" })
+  assert.deepEqual(syncLine({ sync: { age_s: 0, stale: false } }),
+    { text: "last sync just now", tone: "muted" })
+  assert.deepEqual(syncLine({ sync: { age_s: 59, stale: false } }),
+    { text: "last sync just now", tone: "muted" })
+  assert.deepEqual(syncLine({ sync: { age_s: 3 * 3600, stale: false } }),
+    { text: "last sync 3h ago", tone: "muted" })
+  assert.deepEqual(syncLine({ sync: { age_s: 2 * 86400, stale: false } }),
+    { text: "last sync 2d ago", tone: "muted" })
+  // stale changes the tone, never the text
+  assert.deepEqual(syncLine({ sync: { age_s: 90000, stale: true } }),
+    { text: "last sync 1d ago", tone: "amber" })
+  assert.deepEqual(Object.keys(syncLine(cardsPayload.summary)).sort(), ["text", "tone"])
+})
+
+test("test_sync_line_uses_core_format_age_buckets", () => {
+  // One test pins the copied bucket logic to core.formatAge: the dialog section may not
+  // reference `core.`, so the eight-bucket ladder is duplicated and held in step here.
+  for (const seconds of [0, 59, 60, 3599, 3600, 86399, 86400, 172800]) {
+    const text = dialogModel.syncLine({ sync: { age_s: seconds, stale: false } }).text
+    const bucket = text.replace(/^last sync /, "").replace(/ ago$/, "")
+    assert.equal(bucket, core.formatAge(seconds),
+      "the sync line's bucket at " + seconds + " s is core.formatAge's (" + bucket + " vs " +
+      core.formatAge(seconds) + ")")
+  }
+})
+
+// ------------------------------------------------------------ attentionParts
+test("test_attention_parts", () => {
+  const { attentionParts } = dialogModel
+  assert.equal(cardsPayload.summary.untracked, 2)
+  assert.equal(cardsPayload.summary.drifted, 1)
+  assert.deepEqual(attentionParts(cardsPayload.summary), ["2 untracked", "1 drifted"])
+  assert.deepEqual(attentionParts({ untracked: 3, drifted: 0 }), ["3 untracked"])
+  assert.deepEqual(attentionParts({ untracked: 0, drifted: 4 }), ["4 drifted"])
+  assert.deepEqual(attentionParts({ untracked: 0, drifted: 0 }), [])
+  assert.deepEqual(attentionParts({}), [])
+  assert.deepEqual(attentionParts(null), [])
+  assert.deepEqual(attentionParts(undefined), [])
+  assert.deepEqual(attentionParts({ untracked: null, drifted: null }), [])
+})
+
+// ------------------------------------------------------------- untrackedRows
+test("test_untracked_rows", () => {
+  const list = cardsPayload.untracked
+  assert.equal(list.length, 2)
+  assert.equal(list[0].dollars_per_day, null)
+  const all = dialogModel.untrackedRows(list)
+  assert.equal(all.rows.length, 2)
+  assert.equal(all.more, 0)
+  assert.deepEqual(all.rows.map((row) => row.key), ["d-900", "i-900"])
+  assert.equal(all.rows[0].label,
+    "d-900  droplet prod/ap-southeast-1  s-1vcpu-1gb  stopped  -")
+  assert.equal(all.rows[1].label,
+    "i-900  ec2 prod/ap-southeast-1  t3.micro  running  $0.01/day")
+  assert.equal(all.rows[0].command, "hermes ops adopt d-900 <name>")
+  assert.equal(all.rows[1].command, "hermes ops adopt i-900 <name>")
+  // the literal <name> is kept on purpose: the owner chooses the card name, and the tooltip
+  // says so
+  assert.ok(all.rows[0].command.includes("<name>"))
+  for (const row of all.rows) {
+    assert.ok(row.title.includes("<name>") && row.title.includes("you choose"), row.title)
+    for (const key of ["key", "label", "command", "title"]) {
+      assert.equal(typeof row[key], "string", row.key + "." + key)
+    }
+  }
+
+  const one = dialogModel.untrackedRows(list, 1)
+  assert.equal(one.rows.length, 1)
+  assert.equal(one.more, 1)
+  assert.deepEqual(one.rows.map((row) => row.key), ["d-900"])
+
+  const none = dialogModel.untrackedRows(list, 0)
+  assert.deepEqual(none.rows, [])
+  assert.equal(none.more, 2)
+
+  // the default limit is 20
+  const many = []
+  for (let index = 0; index < 25; index += 1) {
+    many.push({ provider_id: "p-" + index, provider: "ec2", account: "a", region: "r",
+      size: "t3.micro", state: "running", dollars_per_day: 1 })
+  }
+  const capped = dialogModel.untrackedRows(many)
+  assert.equal(capped.rows.length, 20)
+  assert.equal(capped.more, 5)
+  assert.equal(capped.rows[19].key, "p-19")
+
+  assert.deepEqual(dialogModel.untrackedRows([]), { rows: [], more: 0 })
+  assert.deepEqual(dialogModel.untrackedRows(undefined), { rows: [], more: 0 })
+  assert.deepEqual(dialogModel.untrackedRows(null), { rows: [], more: 0 })
+  // the list is never mutated
+  const before = JSON.stringify(list)
+  dialogModel.untrackedRows(list, 1)
+  assert.equal(JSON.stringify(list), before)
+})
+
+// ------------------------------------------------------------ actionButtons
+test("test_action_buttons", () => {
+  const ids = ["sync", "check", "ssh", "tunnel", "start", "stop"]
+  const rowOf = (rows, id) => rows.find((row) => row.id === id)
+
+  const running = dialogModel.actionButtons(gms)
+  assert.deepEqual(running.map((row) => row.id), ids)
+  assert.deepEqual(running.map((row) => row.label), ["Sync", "Check", "SSH", "Tunnel", "Start", "Stop"])
+  assert.deepEqual(running.map((row) => row.icon),
+    ["sync", "pulse", "terminal", "plug", "play", "debug-stop"])
+  for (const row of running) {
+    assert.deepEqual(Object.keys(row).sort(), ["command", "icon", "id", "label", "reason"])
+  }
+  // the running card: start is the verb the state forbids, stop works (stop reads stop_plan)
+  assert.equal(rowOf(running, "sync").command, "hermes ops sync --account do-prod --region sgp1")
+  assert.equal(rowOf(running, "check").command, "hermes ops check gms-recorder")
+  assert.equal(rowOf(running, "ssh").command, "hermes ops ssh gms-recorder")
+  assert.equal(rowOf(running, "tunnel").command,
+    "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print")
+  assert.equal(rowOf(running, "stop").command, "hermes ops stop gms-recorder")
+  assert.equal(rowOf(running, "start").command, null)
+  assert.equal(rowOf(running, "start").reason, "gms-recorder is running; start needs stopped")
+  assert.equal(rowOf(running, "stop").reason, null)
+
+  // the stopped card: start is the one that works, start reads start_plan
+  const stopped = dialogModel.actionButtons(old)
+  assert.equal(rowOf(stopped, "start").command, "hermes ops start old-ec2")
+  assert.equal(rowOf(stopped, "start").reason, null)
+  for (const id of ["check", "ssh", "tunnel", "stop"]) {
+    assert.equal(rowOf(stopped, id).command, null, id)
+    assert.equal(rowOf(stopped, id).reason, "old-ec2 is stopped; " + id + " needs running", id)
+  }
+  assert.equal(rowOf(stopped, "stop").command, null)
+
+  // drafted and destroyed: only sync is a command
+  for (const detail of [draft, gone]) {
+    const rows = dialogModel.actionButtons(detail)
+    const name = detail.card.name
+    assert.deepEqual(rows.filter((row) => row.command).map((row) => row.id), ["sync"], name)
+    for (const id of ["check", "ssh", "tunnel", "start", "stop"]) {
+      assert.equal(rowOf(rows, id).command, null, name + "." + id)
+      assert.ok(String(rowOf(rows, id).reason).startsWith(name + " is " + detail.card.state),
+        name + "." + id + " reason: " + rowOf(rows, id).reason)
+    }
+  }
+
+  // an older detail without `commands`: all six disabled, one reason
+  for (const detail of [{ card: { name: "x" } }, { card: { name: "x" }, commands: null }, null]) {
+    const older = dialogModel.actionButtons(detail)
+    assert.deepEqual(older.map((row) => row.id), ids)
+    for (const row of older) {
+      assert.equal(row.command, null, row.id)
+      assert.equal(row.reason, "not available from this API", row.id)
+    }
+  }
+})
+
+// ------------------------------------------------------------- refreshTitle
+test("test_refresh_title", () => {
+  const base = "Re-reads the cards (it does not sync the cloud)."
+  assert.equal(dialogModel.refreshTitle(null), base)
+  assert.equal(dialogModel.refreshTitle(undefined), base)
+  assert.equal(dialogModel.refreshTitle(cardsPayload.summary), base + " last sync 1h ago")
+  // an older payload carries no sync key: the title adds nothing
+  assert.equal(dialogModel.refreshTitle({ untracked: 0, drifted: 0 }), base)
+  // a fresh store says so in the tooltip
+  assert.equal(dialogModel.refreshTitle({ sync: null }), base + " never synced: hermes ops sync")
+  // the old promise is gone
+  assert.ok(!dialogModel.refreshTitle(cardsPayload.summary).includes("v0.2.0"))
 })
