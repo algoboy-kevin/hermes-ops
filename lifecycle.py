@@ -50,6 +50,13 @@ def billing_text(card_type, verb) -> str:
         raise ValueError("no billing line for %r %r" % (card_type, verb))
 
 
+def services_list(text) -> list:
+    """The `container:NAME`/`unit:NAME` entries `check` stored, in its sorted order."""
+    if not text or not str(text).strip():
+        return []
+    return [part.strip() for part in str(text).split(",") if part.strip()]
+
+
 def build_plan_body(*, verb, card, provider, instance, registry_state, mounts) -> dict:
     """The JSON-able body a dry run stores as a `start`/`stop` proposal (S3 6.1)."""
     return {
@@ -68,7 +75,7 @@ def build_plan_body(*, verb, card, provider, instance, registry_state, mounts) -
              "source": row["source"]}
             for row in mounts
         ],
-        "services": [],
+        "services": services_list(card.get("services")) if verb == "stop" else [],
     }
 
 

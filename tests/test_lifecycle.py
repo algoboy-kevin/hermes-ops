@@ -174,3 +174,26 @@ def test_wait_for_treats_a_provider_error_as_a_failed_read(monkeypatch):
 
     assert (live, reached) == (None, False)
     assert len(impl.calls) == 6
+
+
+# --- OPS-25: the services the last check saw --------------------------------------
+
+def test_services_list_splits_and_drops_empties():
+    assert lifecycle.services_list(None) == []
+    assert lifecycle.services_list("") == []
+    assert lifecycle.services_list("  ") == []
+    assert lifecycle.services_list("a") == ["a"]
+    assert lifecycle.services_list("container:a,unit:b.service") == \
+        ["container:a", "unit:b.service"]
+    assert lifecycle.services_list(" a , ,b ") == ["a", "b"]
+
+    card = dict(_card(), services="container:a,unit:b.service")
+    stop = lifecycle.build_plan_body(verb="stop", card=card, provider="aws",
+                                     instance=_instance(), registry_state="running",
+                                     mounts=[])
+    assert stop["services"] == ["container:a", "unit:b.service"]
+    start = lifecycle.build_plan_body(
+        verb="start", card=dict(_card(state="stopped"), services="container:a"),
+        provider="aws", instance=_instance(state="stopped"),
+        registry_state="stopped", mounts=[])
+    assert start["services"] == []

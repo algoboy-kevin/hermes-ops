@@ -594,3 +594,85 @@ def test_a_denied_write_call_refuses_and_leaves_the_plan_and_card_unused(tmp_pat
     assert out.strip() == "stop box-one: stopped"
     assert _card_row(db)["state"] == "stopped"
     assert [row["applied_at"] for row in _proposals(db)] == [NOW]
+
+
+# --- OPS-25: the services the last check saw ---------------------------------------
+
+SERVICES = "container:gms-recorder,container:rec-hub,unit:gms.service"
+
+
+def _with_services(db, name="box-one", services=SERVICES):
+    con = store.connect(db)
+    try:
+        store.observe_card(con, name, {"services": services}, how="seed", now=NOW)
+    finally:
+        con.close()
+
+
+def test_the_stop_dry_run_lists_the_services_the_last_check_saw(tmp_path):
+    db = tmp_path / "ops.db"
+    _card(db, incarnation="i-1")
+    con = store.connect(db)
+    store.observe_card(con, "box-one", {}, how="seed", mounts={"gms": "82ddc55"}, now=NOW)
+    store.set_card(con, "box-one", {}, mounts={"quant": "v3-1"}, now=NOW)
+    con.close()
+    _with_services(db)
+    stub = _aws([_inst("i-1", "box-one")])
+
+    rc, out, err = _run(db, ["stop", "box-one"])
+
+    assert (rc, err) == (0, "")
+    pid = _plan_id(out)
+    assert out.splitlines() == [
+        "stop box-one: plan %s  (valid until %s)" % (pid, EXPIRY),
+        "target  aws kevin/eu-west-1 i-1 box-one",
+        "state  running",
+        "billing  compute stops; EBS volumes keep billing",
+        "mount  gms  82ddc55  observed",
+        "mount  quant  v3-1  declared",
+        "service  container:gms-recorder",
+        "service  container:rec-hub",
+        "service  unit:gms.service",
+        "apply: hermes ops stop box-one --yes --plan %s" % pid,
+    ]
+    assert _proposals(db)[0]["body"]["services"] == [
+        "container:gms-recorder", "container:rec-hub", "unit:gms.service"]
+    assert stub.calls == [("describe", "kevin", "eu-west-1", "i-1")]
+
+
+def test_the_start_dry_run_prints_no_services(tmp_path):
+    db = tmp_path / "ops.db"
+    _card(db, state="stopped", incarnation="i-1")
+    _with_services(db)
+    _aws([_inst("i-1", "box-one", state="stopped")])
+
+    rc, out, err = _run(db, ["start", "box-one"])
+
+    assert (rc, err) == (0, "")
+    assert not [line for line in out.splitlines() if line.startswith("service  ")]
+    assert _proposals(db)[0]["body"]["services"] == []
+
+
+def test_a_card_never_checked_prints_no_service_lines(tmp_path):
+    db = tmp_path / "ops.db"
+    _card(db, incarnation="i-1")                        # services stays NULL
+    _aws([_inst("i-1", "box-one")])
+
+    rc, out, err = _run(db, ["stop", "box-one"])
+
+    assert (rc, err) == (0, "")
+    assert not [line for line in out.splitlines() if line.startswith("service  ")]
+    assert _proposals(db)[0]["body"]["services"] == []
+
+
+def test_the_stop_json_plan_carries_the_services(tmp_path):
+    db = tmp_path / "ops.db"
+    _card(db, incarnation="i-1")
+    _with_services(db)
+    _aws([_inst("i-1", "box-one")])
+
+    rc, out, err = _run(db, ["stop", "box-one", "--json"])
+
+    assert (rc, err) == (0, "")
+    assert json.loads(out)["plan"]["services"] == [
+        "container:gms-recorder", "container:rec-hub", "unit:gms.service"]

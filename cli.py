@@ -1070,6 +1070,8 @@ def _plan_text(verb, name, plan_id, stored) -> str:
         lines.append("mount  %s  %s  %s" % (
             mount["product"], _value_text(mount["build_tag"]), mount["source"],
         ))
+    for service in body["services"]:
+        lines.append("service  %s" % service)
     lines.append("apply: hermes ops %s %s --yes --plan %s" % (verb, name, plan_id))
     return "\n".join(lines) + "\n"
 
