@@ -77,14 +77,31 @@
     "watch_process": "declared"
   },
   "command": "hermes ops set draft-box FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "commands": {
+    "check": null,
+    "ssh": null,
+    "start_plan": null,
+    "stop_plan": null,
+    "sync": "hermes ops sync --account prod --region ap-southeast-1",
+    "tunnel": null
+  },
+  "drift": [],
   "incarnations": [],
+  "liveness": {
+    "checked_at": null,
+    "newest_file_age_s": null,
+    "process_alive": null,
+    "state": "unknown",
+    "uptime_s": null,
+    "watch_free_gb": null
+  },
   "log": [
     {
       "actor": "agent",
       "at": "2026-11-26T10:00:00Z",
       "card": "draft-box",
       "field": "region",
-      "id": 27,
+      "id": 29,
       "kind": "add",
       "new": "ap-southeast-1",
       "note": null,
@@ -95,7 +112,7 @@
       "at": "2026-11-26T10:00:00Z",
       "card": "draft-box",
       "field": "account",
-      "id": 26,
+      "id": 28,
       "kind": "add",
       "new": "prod",
       "note": null,
@@ -106,7 +123,7 @@
       "at": "2026-11-26T10:00:00Z",
       "card": "draft-box",
       "field": "type",
-      "id": 25,
+      "id": 27,
       "kind": "add",
       "new": "ec2",
       "note": null,
@@ -114,5 +131,12 @@
     }
   ],
   "log_total": 3,
-  "mounts": []
+  "mounts": [],
+  "unavailable": {
+    "check": "draft-box is drafted; check needs running",
+    "ssh": "draft-box is drafted; ssh needs running",
+    "start_plan": "draft-box is drafted; start needs stopped",
+    "stop_plan": "draft-box is drafted; stop needs running",
+    "tunnel": "draft-box is drafted; tunnel needs running"
+  }
 }

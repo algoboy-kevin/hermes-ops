@@ -8,9 +8,13 @@
       "stopped": 0
     },
     "cards_total": 0,
+    "drifted": 0,
     "fleet_dollars_per_day": 0.0,
     "stale": 0,
     "stale_hours": 24,
-    "unpriced": 0
-  }
+    "sync": null,
+    "unpriced": 0,
+    "untracked": 0
+  },
+  "untracked": []
 }

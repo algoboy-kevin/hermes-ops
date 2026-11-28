@@ -10,15 +10,71 @@ is a parameter whose only default is `store.now_utc()` inside `list_view` and
 from __future__ import annotations
 
 import os
-from typing import Callable, List, Optional
+import shlex
+from typing import Callable, List, Optional, Tuple
 
 try:
-    from . import cost, model, store
+    from . import cost, lifecycle, model, store
 except ImportError:
-    import cost, model, store  # type: ignore[no-redef]
+    import cost  # type: ignore[no-redef]
+    import lifecycle  # type: ignore[no-redef]
+    import model  # type: ignore[no-redef]
+    import store  # type: ignore[no-redef]
 
 
 COMMAND_TEMPLATE = "hermes ops set %s FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]"
+
+#: What the page's tunnel button offers: `--print` so a pasted command never hangs.
+TUNNEL_FORWARD = "-L 8080:localhost:80 --print"
+#: The state each guarded verb needs; `start`/`stop` read it from `lifecycle` below.
+PROBE_STATE = "running"
+#: The word each button prints in its reason line (the page's own labels).
+COMMAND_WORDS = {
+    "sync": "sync", "check": "check", "ssh": "ssh", "tunnel": "tunnel",
+    "start_plan": "start", "stop_plan": "stop",
+}
+
+
+def commands(card) -> Tuple[dict, dict]:
+    """The six copy-paste strings for CARD and, per string left null, its reason (keyed by
+    the command's own key, so the page can put it on that button as a tooltip).
+
+    Pure -- a card dict in, (commands, unavailable) out: no store, no clock, no I/O.
+    `start_plan`/`stop_plan` read their required state from `lifecycle.REQUIRED_STATE`,
+    the same table the verbs check, so the page cannot offer a verb that would refuse.
+    The name goes through `shlex.quote`: a validated card name comes back unchanged,
+    and a name a shell would split is quoted (tested).
+    """
+    raw = str(card.get("name") or "")
+    name = shlex.quote(raw)
+    state = card.get("state")
+    required = {
+        "check": PROBE_STATE,
+        "ssh": PROBE_STATE,
+        "tunnel": PROBE_STATE,
+        "start_plan": lifecycle.REQUIRED_STATE["start"],
+        "stop_plan": lifecycle.REQUIRED_STATE["stop"],
+    }
+    offered = {
+        "sync": "hermes ops sync --account %s --region %s"
+                % (card.get("account"), card.get("region")),
+        "check": "hermes ops check %s" % name,
+        "ssh": "hermes ops ssh %s" % name,
+        "tunnel": "hermes ops tunnel %s %s" % (name, TUNNEL_FORWARD),
+        "start_plan": "hermes ops start %s" % name,
+        "stop_plan": "hermes ops stop %s" % name,
+    }
+    # sync is always offered; every other verb only in the state that makes it work.
+    available = {
+        verb: (None if verb != "sync" and state != required[verb] else text)
+        for verb, text in offered.items()
+    }
+    unavailable = {
+        verb: "%s is %s; %s needs %s" % (raw, state, COMMAND_WORDS[verb], required[verb])
+        for verb, text in available.items()
+        if text is None
+    }
+    return available, unavailable
 
 
 def card_view(con, card, *, now, stale_hours=24) -> dict:

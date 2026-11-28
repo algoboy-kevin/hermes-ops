@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import lifecycle
 import model
 import store
 import views
@@ -322,3 +323,113 @@ def test_unpriced_counts_running_cards_without_rates(tmp_path):
     assert before["unpriced"] == 0 and after["unpriced"] == 1
     assert after["dollars_per_day"] == before["dollars_per_day"]
     assert after["cards_total"] == before["cards_total"] + 1
+
+
+# --- commands: the copy-paste strings and their reasons (OPS-22 ruling 6) --------
+#
+# One pure function, no I/O: it reads a card dict and answers the six button strings
+# and one reason per string it had to leave null. Every verb x state pair is pinned.
+
+def _command_card(name="gms-recorder", state="running", account="do-prod", region="sgp1"):
+    return {"name": name, "state": state, "account": account, "region": region}
+
+
+SYNC = "hermes ops sync --account do-prod --region sgp1"
+
+COMMAND_TABLE = {
+    "running": {
+        "sync": SYNC,
+        "check": "hermes ops check gms-recorder",
+        "ssh": "hermes ops ssh gms-recorder",
+        "tunnel": "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print",
+        "start_plan": None,
+        "stop_plan": "hermes ops stop gms-recorder",
+    },
+    "stopped": {
+        "sync": SYNC,
+        "check": None,
+        "ssh": None,
+        "tunnel": None,
+        "start_plan": "hermes ops start gms-recorder",
+        "stop_plan": None,
+    },
+    "drafted": {
+        "sync": SYNC,
+        "check": None,
+        "ssh": None,
+        "tunnel": None,
+        "start_plan": None,
+        "stop_plan": None,
+    },
+    "destroyed": {
+        "sync": SYNC,
+        "check": None,
+        "ssh": None,
+        "tunnel": None,
+        "start_plan": None,
+        "stop_plan": None,
+    },
+}
+
+UNAVAILABLE_TABLE = {
+    "running": ["gms-recorder is running; start needs stopped"],
+    "stopped": [
+        "gms-recorder is stopped; check needs running",
+        "gms-recorder is stopped; ssh needs running",
+        "gms-recorder is stopped; tunnel needs running",
+        "gms-recorder is stopped; stop needs running",
+    ],
+    "drafted": [
+        "gms-recorder is drafted; check needs running",
+        "gms-recorder is drafted; ssh needs running",
+        "gms-recorder is drafted; tunnel needs running",
+        "gms-recorder is drafted; start needs stopped",
+        "gms-recorder is drafted; stop needs running",
+    ],
+    "destroyed": [
+        "gms-recorder is destroyed; check needs running",
+        "gms-recorder is destroyed; ssh needs running",
+        "gms-recorder is destroyed; tunnel needs running",
+        "gms-recorder is destroyed; start needs stopped",
+        "gms-recorder is destroyed; stop needs running",
+    ],
+}
+
+
+def test_commands_tabulate_every_verb_against_every_state():
+    for state, expected in COMMAND_TABLE.items():
+        commands, unavailable = views.commands(_command_card(state=state))
+        assert commands == expected, state
+        assert list(unavailable.values()) == UNAVAILABLE_TABLE[state], state
+        # one reason per null command, never one for an offered one
+        nulls = [verb for verb, value in expected.items() if value is None]
+        assert set(unavailable) == set(nulls), state   # keyed by the button it explains
+        assert all("is %s;" % state in reason for reason in unavailable.values()), state
+
+
+def test_commands_are_pure_and_read_the_required_states_from_lifecycle():
+    assert views.lifecycle.REQUIRED_STATE == lifecycle.REQUIRED_STATE
+    card = _command_card(state="stopped")
+    assert views.commands(card) == views.commands(dict(card))
+    assert views.commands(card)[0]["start_plan"] == "hermes ops start gms-recorder"
+    assert lifecycle.REQUIRED_STATE == {"start": "stopped", "stop": "running"}
+
+
+def test_commands_quote_a_name_a_shell_would_split():
+    """A card name is validated shell-safe; a name that is not still gets quoted."""
+    commands, unavailable = views.commands(_command_card(name="gms recorder"))
+    assert commands["check"] == "hermes ops check 'gms recorder'"
+    assert commands["ssh"] == "hermes ops ssh 'gms recorder'"
+    assert commands["tunnel"] == (
+        "hermes ops tunnel 'gms recorder' -L 8080:localhost:80 --print"
+    )
+    assert commands["stop_plan"] == "hermes ops stop 'gms recorder'"
+
+    stopped, reasons = views.commands(_command_card(name="gms recorder", state="stopped"))
+    assert stopped["start_plan"] == "hermes ops start 'gms recorder'"
+    assert list(reasons.values()) == [
+        "gms recorder is stopped; check needs running",
+        "gms recorder is stopped; ssh needs running",
+        "gms recorder is stopped; tunnel needs running",
+        "gms recorder is stopped; stop needs running",
+    ]

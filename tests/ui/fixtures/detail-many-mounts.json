@@ -115,6 +115,15 @@
     "watch_process": "declared"
   },
   "command": "hermes ops set many-mounts FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "commands": {
+    "check": "hermes ops check many-mounts",
+    "ssh": "hermes ops ssh many-mounts",
+    "start_plan": null,
+    "stop_plan": "hermes ops stop many-mounts",
+    "sync": "hermes ops sync --account do-prod --region sgp1",
+    "tunnel": "hermes ops tunnel many-mounts -L 8080:localhost:80 --print"
+  },
+  "drift": [],
   "incarnations": [
     {
       "card": "many-mounts",
@@ -125,13 +134,21 @@
       "started_at": "2026-11-27T11:59:30Z"
     }
   ],
+  "liveness": {
+    "checked_at": null,
+    "newest_file_age_s": null,
+    "process_alive": null,
+    "state": "unknown",
+    "uptime_s": null,
+    "watch_free_gb": null
+  },
   "log": [
     {
       "actor": "agent",
       "at": "2026-11-27T11:59:30Z",
       "card": "many-mounts",
       "field": "mount:hub:observed",
-      "id": 52,
+      "id": 54,
       "kind": "observe",
       "new": "3",
       "note": "doctl compute droplet list",
@@ -142,7 +159,7 @@
       "at": "2026-11-27T11:59:30Z",
       "card": "many-mounts",
       "field": "mount:rec:observed",
-      "id": 51,
+      "id": 53,
       "kind": "observe",
       "new": "2",
       "note": "doctl compute droplet list",
@@ -153,7 +170,7 @@
       "at": "2026-11-27T11:59:30Z",
       "card": "many-mounts",
       "field": "mount:gms:observed",
-      "id": 50,
+      "id": 52,
       "kind": "observe",
       "new": "1",
       "note": "doctl compute droplet list",
@@ -164,7 +181,7 @@
       "at": "2026-11-27T11:59:30Z",
       "card": "many-mounts",
       "field": "state",
-      "id": 49,
+      "id": 51,
       "kind": "observe",
       "new": "running",
       "note": "doctl compute droplet list",
@@ -175,7 +192,7 @@
       "at": "2026-11-27T11:59:30Z",
       "card": "many-mounts",
       "field": "incarnation",
-      "id": 48,
+      "id": 50,
       "kind": "observe",
       "new": "d-2",
       "note": "doctl compute droplet list",
@@ -186,7 +203,7 @@
       "at": "2026-11-27T08:20:00Z",
       "card": "many-mounts",
       "field": "rate_source",
-      "id": 47,
+      "id": 49,
       "kind": "set",
       "new": "manual",
       "note": null,
@@ -197,7 +214,7 @@
       "at": "2026-11-27T08:20:00Z",
       "card": "many-mounts",
       "field": "stopped_rate",
-      "id": 46,
+      "id": 48,
       "kind": "set",
       "new": "2.0",
       "note": null,
@@ -208,7 +225,7 @@
       "at": "2026-11-27T08:20:00Z",
       "card": "many-mounts",
       "field": "running_rate",
-      "id": 45,
+      "id": 47,
       "kind": "set",
       "new": "2.0",
       "note": null,
@@ -219,7 +236,7 @@
       "at": "2026-11-27T08:10:00Z",
       "card": "many-mounts",
       "field": "purpose",
-      "id": 44,
+      "id": 46,
       "kind": "add",
       "new": "three products",
       "note": null,
@@ -230,7 +247,7 @@
       "at": "2026-11-27T08:10:00Z",
       "card": "many-mounts",
       "field": "region",
-      "id": 43,
+      "id": 45,
       "kind": "add",
       "new": "sgp1",
       "note": null,
@@ -241,7 +258,7 @@
       "at": "2026-11-27T08:10:00Z",
       "card": "many-mounts",
       "field": "account",
-      "id": 42,
+      "id": 44,
       "kind": "add",
       "new": "do-prod",
       "note": null,
@@ -252,7 +269,7 @@
       "at": "2026-11-27T08:10:00Z",
       "card": "many-mounts",
       "field": "type",
-      "id": 41,
+      "id": 43,
       "kind": "add",
       "new": "droplet",
       "note": null,
@@ -279,5 +296,8 @@
       "seen_at": "2026-11-27T11:59:30Z",
       "source": "observed"
     }
-  ]
+  ],
+  "unavailable": {
+    "start_plan": "many-mounts is running; start needs stopped"
+  }
 }

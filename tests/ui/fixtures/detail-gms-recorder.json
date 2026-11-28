@@ -12,7 +12,7 @@
     "last_observed_at": "2026-11-27T09:00:00Z",
     "last_observed_how": "doctl compute droplet list",
     "launched_at": null,
-    "liveness": null,
+    "liveness": "ok",
     "login_user": null,
     "mismatch": [
       {
@@ -104,6 +104,28 @@
     "watch_process": "declared"
   },
   "command": "hermes ops set gms-recorder FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "commands": {
+    "check": "hermes ops check gms-recorder",
+    "ssh": "hermes ops ssh gms-recorder",
+    "start_plan": null,
+    "stop_plan": "hermes ops stop gms-recorder",
+    "sync": "hermes ops sync --account do-prod --region sgp1",
+    "tunnel": "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print"
+  },
+  "drift": [
+    {
+      "card_value": "s-1vcpu-1gb",
+      "cloud_value": "s-2vcpu-4gb",
+      "field": "size_slug",
+      "seen_at": "2026-11-27T11:00:00Z"
+    },
+    {
+      "card_value": "running",
+      "cloud_value": "stopped",
+      "field": "state",
+      "seen_at": "2026-11-27T11:00:00Z"
+    }
+  ],
   "incarnations": [
     {
       "card": "gms-recorder",
@@ -114,13 +136,21 @@
       "started_at": "2026-11-27T09:00:00Z"
     }
   ],
+  "liveness": {
+    "checked_at": null,
+    "newest_file_age_s": null,
+    "process_alive": null,
+    "state": "alive",
+    "uptime_s": null,
+    "watch_free_gb": null
+  },
   "log": [
     {
       "actor": "agent",
       "at": "2026-11-27T09:00:00Z",
       "card": "gms-recorder",
       "field": "mount:gms:observed",
-      "id": 13,
+      "id": 14,
       "kind": "observe",
       "new": "82ddc55",
       "note": "doctl compute droplet list",
@@ -131,7 +161,7 @@
       "at": "2026-11-27T09:00:00Z",
       "card": "gms-recorder",
       "field": "address",
-      "id": 12,
+      "id": 13,
       "kind": "observe",
       "new": "10.0.0.4",
       "note": "doctl compute droplet list",
@@ -142,7 +172,7 @@
       "at": "2026-11-27T09:00:00Z",
       "card": "gms-recorder",
       "field": "state",
-      "id": 11,
+      "id": 12,
       "kind": "observe",
       "new": "running",
       "note": "doctl compute droplet list",
@@ -153,10 +183,21 @@
       "at": "2026-11-27T09:00:00Z",
       "card": "gms-recorder",
       "field": "incarnation",
-      "id": 10,
+      "id": 11,
       "kind": "observe",
       "new": "d-1",
       "note": "doctl compute droplet list",
+      "old": null
+    },
+    {
+      "actor": "agent",
+      "at": "2026-11-27T08:59:00Z",
+      "card": "gms-recorder",
+      "field": "liveness",
+      "id": 10,
+      "kind": "observe",
+      "new": "ok",
+      "note": "manual probe",
       "old": null
     },
     {
@@ -259,7 +300,7 @@
       "old": null
     }
   ],
-  "log_total": 13,
+  "log_total": 14,
   "mounts": [
     {
       "build_tag": "9f3a1c2",
@@ -273,5 +314,8 @@
       "seen_at": "2026-11-27T09:00:00Z",
       "source": "observed"
     }
-  ]
+  ],
+  "unavailable": {
+    "start_plan": "gms-recorder is running; start needs stopped"
+  }
 }

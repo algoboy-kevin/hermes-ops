@@ -6,8 +6,10 @@ $/day, staleness or mismatch. Skipped when FastAPI is absent; every test seeds a
 throwaway HERMES_HOME through the real store functions, so the real ``~/.hermes`` store
 is never touched.
 
-``now`` is the real clock here, so the age assertions only use stamps that are days old
-(or absent): their staleness cannot flip back. Nothing asserts an exact age.
+``now`` is the real clock for the OPS-13 tests, so their age assertions only use stamps
+that are days old (or absent): their staleness cannot flip back. Nothing asserts an
+exact age there. The OPS-22 tests pin ``api.store.now_utc`` instead, because the sync
+age, the drift count and ``checked_at`` are asserted to the second.
 """
 
 from __future__ import annotations
@@ -42,11 +44,19 @@ CARD_KEYS = {
     "name", "type", "account", "region", "state", "purpose", "keep",
     "dollars_per_day", "rate_text", "rate_source", "mounts", "mismatch",
     "last_observed_at", "observed_age_s", "observed_text", "stale",
+    # OPS-22 ruling 1: every tile also carries its drift, mapped liveness, check stamp.
+    "drift", "liveness", "checked_at",
 }
 SUMMARY_KEYS = {
     "cards_total", "by_state", "fleet_dollars_per_day", "unpriced", "stale", "stale_hours",
+    # OPS-22 ruling 1: the sync age block and the two counts.
+    "sync", "untracked", "drifted",
 }
-DETAIL_KEYS = {"card", "classes", "mounts", "incarnations", "log", "log_total", "command"}
+DETAIL_KEYS = {
+    "card", "classes", "mounts", "incarnations", "log", "log_total", "command",
+    # OPS-22 ruling 2: the liveness block, the full drift list, the copy commands.
+    "liveness", "drift", "commands", "unavailable",
+}
 
 EMPTY_SUMMARY = {
     "cards_total": 0,
@@ -55,6 +65,9 @@ EMPTY_SUMMARY = {
     "unpriced": 0,
     "stale": 0,
     "stale_hours": 24,
+    "sync": None,
+    "untracked": 0,
+    "drifted": 0,
 }
 
 
@@ -178,7 +191,7 @@ def test_cards_payload_shape(home):
     client = _client(_load_api())
 
     payload = _cards(client)
-    assert set(payload) == {"cards", "summary"}
+    assert set(payload) == {"cards", "summary", "untracked"}
 
     cards = payload["cards"]
     assert len(cards) == 4
@@ -326,7 +339,7 @@ def test_missing_store_answers_empty_and_creates_nothing(home):
 
     response = client.get(PREFIX + "/cards")
     assert response.status_code == 200, response.text
-    assert response.json() == {"cards": [], "summary": EMPTY_SUMMARY}
+    assert response.json() == {"cards": [], "summary": EMPTY_SUMMARY, "untracked": []}
 
     missing = client.get(PREFIX + "/cards/anything")
     assert missing.status_code == 404
@@ -456,6 +469,25 @@ def test_the_connection_the_api_reads_through_refuses_writes(home):
         con.close()
 
 
+def test_the_store_is_opened_read_only_not_merely_query_only(home):
+    """OPS-22 M11: `mode=ro`, not a writable open guarded by a pragma.
+
+    With ``query_only`` switched off the handle still cannot write, because the file
+    itself was opened read-only. A ``mode=rw`` open (the mutant) writes here.
+    """
+    _seed()
+    api = _load_api()
+    con = api._open_ro()
+    try:
+        con.execute("PRAGMA query_only = 0")
+        with pytest.raises(sqlite3.OperationalError):
+            con.execute("UPDATE card SET purpose = 'x'")
+        with pytest.raises(sqlite3.OperationalError):
+            con.execute("CREATE TABLE intruder (a INTEGER)")
+    finally:
+        con.close()
+
+
 def test_stale_threshold_is_one_day_in_the_summary(home):
     _seed()
     summary = _cards(_client(_load_api()))["summary"]
@@ -471,9 +503,384 @@ def test_the_wal_path_connection_refuses_writes_too(home):
         assert Path("%s-wal" % store.db_path()).exists()
         con = _load_api()._open_ro()
         try:
+            con.execute("PRAGMA query_only = 0")
             with pytest.raises(sqlite3.OperationalError):
                 con.execute("UPDATE card SET purpose = 'x'")
         finally:
             con.close()
     finally:
         holder.close()
+
+
+# --- OPS-22: sync age, drift, untracked, liveness and the copy commands ----------
+#
+# These tests pin the clock (``api.store.now_utc``) because the new keys carry whole
+# ages; nothing here depends on the wall clock.
+
+OPS22_NOW = "2026-11-27T12:00:00Z"
+CHECK_HOW = "check %s over ssh"
+
+
+def _freeze(monkeypatch: pytest.MonkeyPatch, api, stamp: str = OPS22_NOW) -> None:
+    """Pin the API's clock; the store writes below pass their own ``now=``."""
+    monkeypatch.setattr(api.store, "now_utc", lambda: stamp)
+
+
+def _ops22_seed() -> Path:
+    """``_seed()`` plus what the new keys report, every row written by a store function.
+
+    Two sync runs (one an hour old, one two days old), two untracked rows, two drift
+    rows on one card, a stored liveness per card and `check` log rows on two cards.
+    """
+    db = _seed()
+    con = store.connect()
+    try:
+        store.put_sync_run(con, "do-prod", "sgp1", proposal_id="p-old", calls=3, denied=0,
+                           now="2026-11-25T12:00:00Z")
+        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p-new", calls=5,
+                           denied=1, now="2026-11-27T11:00:00Z")
+        store.replace_untracked(con, "prod", "ap-southeast-1", [
+            {"provider_id": "i-900", "provider": "ec2", "size": "t3.micro",
+             "state": "running", "dollars_per_day": 0.0104},
+            {"provider_id": "d-900", "provider": "droplet", "size": "s-1vcpu-1gb",
+             "state": "stopped", "dollars_per_day": None},
+        ], now="2026-11-27T11:00:00Z")
+        store.replace_drift(con, "do-prod", "sgp1", [
+            {"card": "gms-recorder", "field": "size_slug",
+             "cloud_value": "s-2vcpu-4gb", "card_value": "s-1vcpu-1gb"},
+            {"card": "gms-recorder", "field": "state",
+             "cloud_value": "stopped", "card_value": "running"},
+        ], now="2026-11-27T11:00:00Z")
+        store.observe_card(con, "gms-recorder", {"liveness": "ok"},
+                           how=CHECK_HOW % "gms-recorder", actor="check",
+                           now="2026-11-27T10:30:00Z")
+        store.observe_card(con, "old-ec2", {"liveness": "down"},
+                           how=CHECK_HOW % "old-ec2", actor="check",
+                           now="2026-11-27T10:00:00Z")
+        # an `agent` row, never a `check` one: gone-box's checked_at must stay null
+        store.observe_card(con, "gone-box", {"liveness": "unknown"}, how="manual look",
+                           now="2026-11-24T12:00:00Z")
+    finally:
+        con.close()
+    return db
+
+
+def test_cards_report_sync_untracked_drift_and_liveness(home, monkeypatch):
+    """A94 (list): every new key of ruling 1, with its exact value, off stored tables."""
+    _ops22_seed()
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    payload = _cards(_client(api))
+
+    summary = payload["summary"]
+    assert summary["sync"] == {
+        "last_sync_at": "2026-11-27T11:00:00Z",
+        "age_s": 3600,
+        "stale": False,
+        "accounts": [                     # the get_sync_runs order: account, region
+            {"account": "do-prod", "region": "sgp1", "at": "2026-11-25T12:00:00Z"},
+            {"account": "prod", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
+        ],
+    }
+    assert summary["untracked"] == 2
+    assert summary["drifted"] == 1        # one card holds both drift rows
+    assert summary["cards_total"] == 4    # the pre-existing keys are unchanged
+
+    untracked = payload["untracked"]
+    assert [row["provider_id"] for row in untracked] == ["d-900", "i-900"]
+    for row in untracked:
+        assert set(row) == {
+            "provider_id", "provider", "account", "region", "size", "state",
+            "dollars_per_day",
+        }
+    assert untracked[0] == {
+        "provider_id": "d-900", "provider": "droplet", "account": "prod",
+        "region": "ap-southeast-1", "size": "s-1vcpu-1gb", "state": "stopped",
+        "dollars_per_day": None,
+    }
+    assert untracked[1]["dollars_per_day"] == 0.0104
+
+    cards = _by_name(payload)
+    assert set(cards) == {"draft-box", "gms-recorder", "gone-box", "old-ec2"}
+    for card in cards.values():
+        assert set(card) == CARD_KEYS, card["name"]
+
+    assert cards["gms-recorder"]["drift"] == {
+        "field": "size_slug", "cloud_value": "s-2vcpu-4gb",
+        "card_value": "s-1vcpu-1gb", "count": 2,
+    }
+    assert cards["gms-recorder"]["liveness"] == "alive"          # stored "ok"
+    assert cards["gms-recorder"]["checked_at"] == "2026-11-27T10:30:00Z"
+    assert cards["old-ec2"]["drift"] is None
+    assert cards["old-ec2"]["liveness"] == "dead"                # stored "down"
+    assert cards["old-ec2"]["checked_at"] == "2026-11-27T10:00:00Z"
+    assert cards["draft-box"]["liveness"] == "unknown"           # never probed
+    assert cards["draft-box"]["checked_at"] is None
+    assert cards["gone-box"]["liveness"] == "unknown"            # stored "unknown"
+    assert cards["gone-box"]["checked_at"] is None               # only agent rows
+
+
+def test_sync_stale_flag_uses_the_one_day_threshold(home, monkeypatch):
+    """25 h old is stale, 23 h is fresh: one rule, the page's 24 h (never `>=`)."""
+    con = store.connect()
+    try:
+        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p", calls=1, denied=0,
+                           now="2026-11-26T11:00:00Z")
+    finally:
+        con.close()
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    stale = _cards(client)["summary"]["sync"]
+    assert stale["age_s"] == 25 * 3600
+    assert stale["stale"] is True
+
+    con = store.connect()
+    try:
+        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p2", calls=1, denied=0,
+                           now="2026-11-26T13:00:00Z")
+    finally:
+        con.close()
+
+    fresh = _cards(client)["summary"]["sync"]
+    assert fresh["age_s"] == 23 * 3600
+    assert fresh["stale"] is False
+
+
+def test_sync_is_null_before_the_first_sync(home, monkeypatch):
+    """never-synced: no sync_run row answers null, not an empty block."""
+    _seed()
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    payload = _cards(_client(api))
+
+    assert payload["summary"]["sync"] is None
+    assert payload["summary"]["untracked"] == 0
+    assert payload["summary"]["drifted"] == 0
+    assert payload["untracked"] == []
+
+
+def test_card_detail_reports_liveness_drift_and_commands(home, monkeypatch):
+    """A94 (detail): the liveness block, the full drift list and the copy commands."""
+    _ops22_seed()
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    payload = client.get(PREFIX + "/cards/gms-recorder").json()
+    assert set(payload) == DETAIL_KEYS
+    assert payload["liveness"] == {
+        "state": "alive",
+        "process_alive": None,
+        "newest_file_age_s": None,
+        "watch_free_gb": None,
+        "uptime_s": None,
+        "checked_at": "2026-11-27T10:30:00Z",
+    }
+    assert payload["drift"] == [
+        {"field": "size_slug", "cloud_value": "s-2vcpu-4gb",
+         "card_value": "s-1vcpu-1gb", "seen_at": "2026-11-27T11:00:00Z"},
+        {"field": "state", "cloud_value": "stopped",
+         "card_value": "running", "seen_at": "2026-11-27T11:00:00Z"},
+    ]
+    assert payload["commands"] == {
+        "sync": "hermes ops sync --account do-prod --region sgp1",
+        "check": "hermes ops check gms-recorder",
+        "ssh": "hermes ops ssh gms-recorder",
+        "tunnel": "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print",
+        "start_plan": None,
+        "stop_plan": "hermes ops stop gms-recorder",
+    }
+    assert payload["unavailable"] == {"start_plan": "gms-recorder is running; start needs stopped"}
+
+    stopped = client.get(PREFIX + "/cards/old-ec2").json()
+    assert stopped["liveness"]["state"] == "dead"
+    assert stopped["drift"] == []
+    assert stopped["commands"]["check"] is None
+    assert stopped["commands"]["ssh"] is None
+    assert stopped["commands"]["tunnel"] is None
+    assert stopped["commands"]["start_plan"] == "hermes ops start old-ec2"
+    assert stopped["commands"]["stop_plan"] is None
+    assert list(stopped["unavailable"].values()) == [
+        "old-ec2 is stopped; check needs running",
+        "old-ec2 is stopped; ssh needs running",
+        "old-ec2 is stopped; tunnel needs running",
+        "old-ec2 is stopped; stop needs running",
+    ]
+
+    drafted = client.get(PREFIX + "/cards/draft-box").json()
+    assert drafted["liveness"]["state"] == "unknown"
+    assert drafted["liveness"]["checked_at"] is None
+    assert drafted["commands"]["start_plan"] is None
+    assert list(drafted["unavailable"].values()) == [
+        "draft-box is drafted; check needs running",
+        "draft-box is drafted; ssh needs running",
+        "draft-box is drafted; tunnel needs running",
+        "draft-box is drafted; start needs stopped",
+        "draft-box is drafted; stop needs running",
+    ]
+
+    destroyed = client.get(PREFIX + "/cards/gone-box").json()
+    assert destroyed["commands"]["sync"] == "hermes ops sync --account do-prod --region sgp1"
+    assert destroyed["commands"]["start_plan"] is None
+    assert destroyed["commands"]["stop_plan"] is None
+    assert list(destroyed["unavailable"].values()) == [
+        "gone-box is destroyed; check needs running",
+        "gone-box is destroyed; ssh needs running",
+        "gone-box is destroyed; tunnel needs running",
+        "gone-box is destroyed; start needs stopped",
+        "gone-box is destroyed; stop needs running",
+    ]
+
+
+def test_the_new_reads_write_nothing_and_call_no_write_path(home, monkeypatch):
+    """Ruling 3: the same read-only connection, no write verb, bytes identical."""
+    db = _ops22_seed()
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    before_hash = hashlib.sha256(db.read_bytes()).hexdigest()
+    before_names = sorted(path.name for path in db.parent.iterdir())
+
+    def boom(*args, **kwargs):
+        raise AssertionError("a read of the new tables called a write path: %r" % (args,))
+
+    for name in ("connect", "add_card", "set_card", "observe_card", "put_sync_run",
+                 "replace_untracked", "replace_drift", "log_run", "apply_sync",
+                 "mark_proposal_applied"):
+        monkeypatch.setattr(api.store, name, boom)
+
+    assert client.get(PREFIX + "/cards").status_code == 200
+    for name in ("gms-recorder", "old-ec2", "draft-box", "gone-box"):
+        assert client.get(PREFIX + "/cards/" + name).status_code == 200
+
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before_hash
+    assert sorted(path.name for path in db.parent.iterdir()) == before_names
+
+
+def _extra_statements(api, monkeypatch, client):
+    """The list read's statements that touch the four new tables."""
+    seen = []
+    original = api._open_ro
+
+    def traced():
+        con = original()
+        con.set_trace_callback(seen.append)
+        return con
+
+    monkeypatch.setattr(api, "_open_ro", traced)
+    response = client.get(PREFIX + "/cards")
+    assert response.status_code == 200, response.text
+    monkeypatch.setattr(api, "_open_ro", original)
+    names = ("sync_run", "untracked", "drift", "change_log")
+    return [statement for statement in seen if any(name in statement for name in names)]
+
+
+def test_the_list_read_runs_one_query_per_new_table_not_one_per_card(home, monkeypatch):
+    """Ruling 4: the extra reads are one statement per table, whatever the card count."""
+    con = store.connect()
+    try:
+        store.add_card(con, "only-box", {"type": "ec2", "account": "prod",
+                                        "region": "ap-southeast-1"},
+                       now="2026-11-26T08:00:00Z")
+    finally:
+        con.close()
+
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    one_card = _extra_statements(api, monkeypatch, client)
+    assert len(one_card) == 4, one_card
+
+    con = store.connect()
+    try:
+        for index in range(7):
+            store.add_card(con, "extra-box-%d" % index,
+                           {"type": "ec2", "account": "prod", "region": "ap-southeast-1"},
+                           now="2026-11-26T09:00:00Z")
+    finally:
+        con.close()
+
+    eight_cards = _extra_statements(api, monkeypatch, client)
+    assert len(eight_cards) == 4, eight_cards
+    assert len(_cards(client)["cards"]) == 8
+    for table in ("sync_run", "untracked", "drift", "change_log"):
+        assert sum(1 for statement in eight_cards if table in statement) == 1, table
+
+
+def test_a_v1_store_still_answers_with_the_new_keys_empty(home, monkeypatch):
+    """Ruling 3: a store older than the new tables answers, never a 500."""
+    db = store.db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = store.connect(db, migrations=store.MIGRATIONS[:1])
+    try:
+        store.add_card(con, "old-box", {"type": "ec2", "account": "prod",
+                                        "region": "ap-southeast-1"},
+                       now="2026-11-24T08:00:00Z")
+        store.observe_card(con, "old-box", {"state": "running"}, how=DESCRIBE,
+                           incarnation="i-1", now="2026-11-24T09:00:00Z")
+    finally:
+        con.close()
+
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    payload = client.get(PREFIX + "/cards")
+    assert payload.status_code == 200, payload.text
+    body = payload.json()
+    assert body["summary"]["sync"] is None
+    assert body["summary"]["untracked"] == 0
+    assert body["summary"]["drifted"] == 0
+    assert body["untracked"] == []
+    card = _by_name(body)["old-box"]
+    assert card["liveness"] == "unknown"
+    assert card["drift"] is None
+    assert card["checked_at"] is None
+
+    detail = client.get(PREFIX + "/cards/old-box")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["liveness"] == {
+        "state": "unknown", "process_alive": None, "newest_file_age_s": None,
+        "watch_free_gb": None, "uptime_s": None, "checked_at": None,
+    }
+    assert detail.json()["drift"] == []
+    assert detail.json()["commands"]["check"] == "hermes ops check old-box"
+
+
+def test_a_v2_store_answers_and_reads_its_drift(home, monkeypatch):
+    """Ruling 3: v2 has the drift table but no `liveness` column: still no 500."""
+    db = store.db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = store.connect(db, migrations=store.MIGRATIONS[:2])
+    try:
+        store.add_card(con, "gap-box", {"type": "ec2", "account": "prod",
+                                        "region": "ap-southeast-1"},
+                       now="2026-11-26T08:00:00Z")
+        store.observe_card(con, "gap-box", {"state": "running"}, how=DESCRIBE,
+                           incarnation="i-5", now="2026-11-26T09:00:00Z")
+        store.replace_drift(con, "prod", "ap-southeast-1", [
+            {"card": "gap-box", "field": "state", "cloud_value": "stopped",
+             "card_value": "running"},
+        ], now="2026-11-27T11:00:00Z")
+    finally:
+        con.close()
+
+    api = _load_api()
+    _freeze(monkeypatch, api)
+    client = _client(api)
+
+    payload = client.get(PREFIX + "/cards").json()
+    card = _by_name(payload)["gap-box"]
+    assert card["drift"] == {
+        "field": "state", "cloud_value": "stopped", "card_value": "running", "count": 1,
+    }
+    assert card["liveness"] == "unknown"          # no liveness column at v2
+    assert payload["summary"]["drifted"] == 1
+    assert client.get(PREFIX + "/cards/gap-box").json()["drift"] == [
+        {"field": "state", "cloud_value": "stopped", "card_value": "running",
+         "seen_at": "2026-11-27T11:00:00Z"},
+    ]

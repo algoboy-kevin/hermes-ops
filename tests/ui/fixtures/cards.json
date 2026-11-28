@@ -2,9 +2,12 @@
   "cards": [
     {
       "account": "prod",
+      "checked_at": null,
       "dollars_per_day": 0.0,
+      "drift": null,
       "keep": "keep",
       "last_observed_at": null,
+      "liveness": "unknown",
       "mismatch": [],
       "mounts": [],
       "name": "draft-box",
@@ -20,9 +23,17 @@
     },
     {
       "account": "do-prod",
+      "checked_at": null,
       "dollars_per_day": 1.2,
+      "drift": {
+        "card_value": "s-1vcpu-1gb",
+        "cloud_value": "s-2vcpu-4gb",
+        "count": 2,
+        "field": "size_slug"
+      },
       "keep": "keep",
       "last_observed_at": "2026-11-27T09:00:00Z",
+      "liveness": "alive",
       "mismatch": [
         {
           "declared": "9f3a1c2",
@@ -56,9 +67,12 @@
     },
     {
       "account": "do-prod",
+      "checked_at": null,
       "dollars_per_day": 0.0,
+      "drift": null,
       "keep": "keep",
       "last_observed_at": "2026-11-24T11:00:00Z",
+      "liveness": "unknown",
       "mismatch": [],
       "mounts": [],
       "name": "gone-box",
@@ -74,9 +88,12 @@
     },
     {
       "account": "do-prod",
+      "checked_at": null,
       "dollars_per_day": 2.0,
+      "drift": null,
       "keep": "keep",
       "last_observed_at": "2026-11-27T11:59:30Z",
+      "liveness": "unknown",
       "mismatch": [],
       "mounts": [
         {
@@ -108,9 +125,12 @@
     },
     {
       "account": "prod",
+      "checked_at": null,
       "dollars_per_day": null,
+      "drift": null,
       "keep": "keep",
       "last_observed_at": "2026-11-27T11:30:00Z",
+      "liveness": "unknown",
       "mismatch": [],
       "mounts": [],
       "name": "naked-run",
@@ -126,9 +146,12 @@
     },
     {
       "account": "prod",
+      "checked_at": "2026-11-25T11:30:00Z",
       "dollars_per_day": 0.08,
+      "drift": null,
       "keep": "throwaway",
       "last_observed_at": "2026-11-25T12:00:00Z",
+      "liveness": "dead",
       "mismatch": [],
       "mounts": [],
       "name": "old-ec2",
@@ -144,14 +167,17 @@
     },
     {
       "account": "prod",
+      "checked_at": null,
       "dollars_per_day": 0.1,
+      "drift": null,
       "keep": "keep",
-      "last_observed_at": "2026-11-27T11:00:00Z",
+      "last_observed_at": "2026-11-27T11:05:00Z",
+      "liveness": "unknown",
       "mismatch": [],
       "mounts": [],
       "name": "quiet-box",
-      "observed_age_s": 3600,
-      "observed_text": "observed 1h ago",
+      "observed_age_s": 3300,
+      "observed_text": "observed 55m ago",
       "purpose": "keeps running",
       "rate_source": "manual",
       "rate_text": "$0.10/day (manual)",
@@ -169,9 +195,48 @@
       "stopped": 1
     },
     "cards_total": 7,
+    "drifted": 1,
     "fleet_dollars_per_day": 3.38,
     "stale": 3,
     "stale_hours": 24,
-    "unpriced": 1
-  }
+    "sync": {
+      "accounts": [
+        {
+          "account": "do-prod",
+          "at": "2026-11-24T12:00:00Z",
+          "region": "sgp1"
+        },
+        {
+          "account": "prod",
+          "at": "2026-11-27T11:00:00Z",
+          "region": "ap-southeast-1"
+        }
+      ],
+      "age_s": 3600,
+      "last_sync_at": "2026-11-27T11:00:00Z",
+      "stale": false
+    },
+    "unpriced": 1,
+    "untracked": 2
+  },
+  "untracked": [
+    {
+      "account": "prod",
+      "dollars_per_day": null,
+      "provider": "droplet",
+      "provider_id": "d-900",
+      "region": "ap-southeast-1",
+      "size": "s-1vcpu-1gb",
+      "state": "stopped"
+    },
+    {
+      "account": "prod",
+      "dollars_per_day": 0.0104,
+      "provider": "ec2",
+      "provider_id": "i-900",
+      "region": "ap-southeast-1",
+      "size": "t3.micro",
+      "state": "running"
+    }
+  ]
 }

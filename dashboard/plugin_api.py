@@ -3,17 +3,26 @@
 Mounted by the plugin system at ``/api/plugins/ops/``. Two GET routes serve
 everything the page needs:
 
-  GET  /cards          every card (destroyed included) plus the fleet summary
+  GET  /cards          every card (destroyed included) plus the fleet summary, the
+                       sync age, the untracked list and each tile's drift/liveness
   GET  /cards/{name}   one card: its fields, field classes, mounts, incarnations,
-                       its latest 50 log rows and the `hermes ops set` command
+                       its latest 50 log rows, its liveness block, its full drift,
+                       the copy-paste commands and the `hermes ops set` command
 
 Read-only by construction: every request opens the store with ``mode=ro`` plus
 ``PRAGMA query_only = 1`` (``immutable=1`` when no ``-wal`` file exists) and never
-creates the file or its directory. Every figure -- $/day, staleness, mismatch -- comes
-from ``views``/``store``/``cost``, the same functions ``hermes ops list`` prints, so the
-page cannot drift from the CLI. There is no POST/PUT/PATCH/DELETE route, no migration
-and no ``store.connect``: a store newer than this build answers 503 and its bytes stay
-untouched.
+creates the file or its directory. Every figure -- $/day, staleness, mismatch, sync
+age -- comes from ``views``/``store``/``cost``, the same functions ``hermes ops list``
+prints, so the page cannot drift from the CLI. There is no POST/PUT/PATCH/DELETE
+route, no migration and no ``store.connect``: a store newer than this build answers
+503 and its bytes stay untouched.
+
+OPS-22: the sync age, the untracked list, the drift and the liveness verdicts are
+read from the stored tables with a fixed number of statements -- four extra queries
+per list request, one per table, never one per card -- and no provider or process is
+called. A store older than those tables (schema v1 has no ``sync_run``/``untracked``/
+``drift``, v2 has no ``liveness`` column) still answers: the new keys take their
+empty values.
 
 Errors are compact JSON ``{"error": "<message>"}`` -- 404 for an unknown card, 500 for
 an unreadable store, 503 for a newer schema -- never a traceback.
@@ -79,6 +88,13 @@ CARD_FIELDS = (
     "observed_age_s", "observed_text", "stale",
 )
 MOUNT_FIELDS = ("product", "build_tag", "source")
+
+#: OPS-22: the stored `liveness` verdict (model.LIVENESS) as the page names it.
+LIVENESS_STATES = {"ok": "alive", "down": "dead"}
+#: The keys of one untracked row the page gets (`seen_at` stays home).
+UNTRACKED_FIELDS = (
+    "provider_id", "provider", "account", "region", "size", "state", "dollars_per_day",
+)
 
 
 # ---------------------------------------------------------------------- plumbing
@@ -172,23 +188,138 @@ def _empty_cards() -> dict:
             "unpriced": 0,
             "stale": 0,
             "stale_hours": STALE_HOURS,
+            "sync": None,
+            "untracked": 0,
+            "drifted": 0,
         },
+        "untracked": [],
     }
+
+
+# ------------------------------------------------------------------ sync and drift
+
+def _sync_summary(con, now) -> Optional[dict]:
+    """The fleet's newest sync and its age, or None until the first sync ran.
+
+    Ages go through ``cost.age_seconds`` and the staleness through ``cost.is_stale``:
+    the same one-day rule the page's STALE_HOURS pins, so equal is still fresh.
+    """
+    try:
+        runs = store.get_sync_runs(con)
+    except sqlite3.OperationalError:        # a store older than the sync_run table
+        return None
+    if not runs:
+        return None
+    last = max(run["at"] for run in runs)
+    return {
+        "last_sync_at": last,
+        "age_s": cost.age_seconds(last, now),
+        "stale": cost.is_stale(last, now, STALE_HOURS),
+        "accounts": [
+            {"account": run["account"], "region": run["region"], "at": run["at"]}
+            for run in runs
+        ],
+    }
+
+
+def _untracked_list(con) -> list:
+    """Every untracked row the last sync left, in `list_untracked` order, sans seen_at."""
+    try:
+        rows = store.list_untracked(con)
+    except sqlite3.OperationalError:        # a store older than the untracked table
+        return []
+    return [
+        {field: row[field] for field in UNTRACKED_FIELDS} for row in rows
+    ]
+
+
+def _drift_by_card(con) -> dict:
+    """card -> its drift rows, in `list_drift` order (card, field): one query for all."""
+    try:
+        rows = store.list_drift(con)
+    except sqlite3.OperationalError:        # a store older than the drift table
+        return {}
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["card"], []).append(row)
+    return grouped
+
+
+def _checked_at(con) -> dict:
+    """card -> the `at` of its newest change_log row whose actor is `check`."""
+    rows = con.execute(
+        "SELECT card, at FROM change_log WHERE id IN"
+        " (SELECT max(id) FROM change_log WHERE actor = 'check' GROUP BY card)"
+    ).fetchall()
+    return {row["card"]: row["at"] for row in rows}
+
+
+def _fleet_extras(con, now) -> dict:
+    """The one list request's extra reads: one statement per table, never one per card."""
+    return {
+        "sync": _sync_summary(con, now),
+        "untracked": _untracked_list(con),
+        "drift": _drift_by_card(con),
+        "checked_at": _checked_at(con),
+    }
+
+
+def _liveness_state(card) -> str:
+    """The page's word for the card's stored verdict: alive, dead, or unknown."""
+    return LIVENESS_STATES.get(card.get("liveness"), "unknown")
+
+
+def _liveness_block(card, checked_at) -> dict:
+    """The detail page's liveness block, built from the card's stored columns only."""
+    return {
+        "state": _liveness_state(card),
+        "process_alive": card.get("process_alive"),
+        "newest_file_age_s": card.get("newest_file_age_s"),
+        "watch_free_gb": card.get("watch_free_gb"),
+        "uptime_s": card.get("uptime_s"),
+        "checked_at": checked_at,
+    }
+
+
+def _card_drift(con, name) -> list:
+    """One card's drift rows with the time each was seen, in field order."""
+    try:
+        rows = con.execute(
+            "SELECT field, cloud_value, card_value, seen_at FROM drift WHERE card = ?"
+            " ORDER BY field",
+            (name,),
+        ).fetchall()
+    except sqlite3.OperationalError:        # a store older than the drift table
+        return []
+    return [dict(row) for row in rows]
 
 
 # ---------------------------------------------------------------------- payloads
 
-def _card_payload(card) -> dict:
-    """The list tile: the view card's derived values, mounts without their seen time."""
+def _card_payload(card, *, drift=None, checked_at=None) -> dict:
+    """The list tile: the view card's derived values, mounts without their seen time.
+
+    OPS-22 adds the first drift row of the card (by field order) with the number of
+    rows it holds, the stored liveness as the page's word, and the check stamp.
+    """
     payload = {field: card[field] for field in CARD_FIELDS}
     payload["mounts"] = [
         {field: mount[field] for field in MOUNT_FIELDS} for mount in card["mounts"]
     ]
     payload["mismatch"] = card["mismatch"]
+    rows = drift or []
+    payload["drift"] = None if not rows else {
+        "field": rows[0]["field"],
+        "cloud_value": rows[0]["cloud_value"],
+        "card_value": rows[0]["card_value"],
+        "count": len(rows),
+    }
+    payload["liveness"] = _liveness_state(card)
+    payload["checked_at"] = checked_at
     return payload
 
 
-def _summary_payload(summary) -> dict:
+def _summary_payload(summary, extras) -> dict:
     return {
         "cards_total": summary["cards_total"],
         "by_state": summary["by_state"],
@@ -196,6 +327,9 @@ def _summary_payload(summary) -> dict:
         "unpriced": summary["unpriced"],
         "stale": summary["stale"],
         "stale_hours": summary["stale_hours"],
+        "sync": extras["sync"],
+        "untracked": len(extras["untracked"]),
+        "drifted": len(extras["drift"]),      # cards with a drift row, not rows
     }
 
 
@@ -217,9 +351,17 @@ def list_cards():
         view = views.list_view(
             con, include_destroyed=True, now=now, stale_hours=STALE_HOURS
         )
+        extras = _fleet_extras(con, now)
+    drift, checked = extras["drift"], extras["checked_at"]
     return {
-        "cards": [_card_payload(card) for card in view["cards"]],
-        "summary": _summary_payload(view["summary"]),
+        "cards": [
+            _card_payload(
+                card, drift=drift.get(card["name"]), checked_at=checked.get(card["name"])
+            )
+            for card in view["cards"]
+        ],
+        "summary": _summary_payload(view["summary"], extras),
+        "untracked": extras["untracked"],
     }
 
 
@@ -239,6 +381,9 @@ def card_detail(name: str):
         detail = views.card_detail(
             con, name, now=now, stale_hours=STALE_HOURS, log_limit=LOG_LIMIT
         )
+        drift = _card_drift(con, name)
+        checked_at = _checked_at(con).get(name)
+    copy_commands, unavailable = views.commands(detail["card"])
     return {
         "card": detail["card"],
         "classes": detail["classes"],
@@ -247,6 +392,10 @@ def card_detail(name: str):
         "log": detail["log"],
         "log_total": detail["log_total"],
         "command": detail["command"],
+        "liveness": _liveness_block(detail["card"], checked_at),
+        "drift": drift,
+        "commands": copy_commands,
+        "unavailable": unavailable,
     }
 
 

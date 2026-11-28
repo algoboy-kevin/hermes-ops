@@ -77,6 +77,15 @@
     "watch_process": "declared"
   },
   "command": "hermes ops set gone-box FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
+  "commands": {
+    "check": null,
+    "ssh": null,
+    "start_plan": null,
+    "stop_plan": null,
+    "sync": "hermes ops sync --account do-prod --region sgp1",
+    "tunnel": null
+  },
+  "drift": [],
   "incarnations": [
     {
       "card": "gone-box",
@@ -87,13 +96,21 @@
       "started_at": "2026-11-24T11:00:00Z"
     }
   ],
+  "liveness": {
+    "checked_at": null,
+    "newest_file_age_s": null,
+    "process_alive": null,
+    "state": "unknown",
+    "uptime_s": null,
+    "watch_free_gb": null
+  },
   "log": [
     {
       "actor": "agent",
       "at": "2026-11-24T11:00:00Z",
       "card": "gone-box",
       "field": "incarnation",
-      "id": 34,
+      "id": 36,
       "kind": "observe",
       "new": null,
       "note": "doctl compute droplet list",
@@ -104,7 +121,7 @@
       "at": "2026-11-24T11:00:00Z",
       "card": "gone-box",
       "field": "state",
-      "id": 33,
+      "id": 35,
       "kind": "observe",
       "new": "destroyed",
       "note": "doctl compute droplet list",
@@ -115,7 +132,7 @@
       "at": "2026-11-24T11:00:00Z",
       "card": "gone-box",
       "field": "incarnation",
-      "id": 32,
+      "id": 34,
       "kind": "observe",
       "new": "d-0",
       "note": "doctl compute droplet list",
@@ -126,7 +143,7 @@
       "at": "2026-11-24T10:00:00Z",
       "card": "gone-box",
       "field": "purpose",
-      "id": 31,
+      "id": 33,
       "kind": "add",
       "new": "retired",
       "note": null,
@@ -137,7 +154,7 @@
       "at": "2026-11-24T10:00:00Z",
       "card": "gone-box",
       "field": "region",
-      "id": 30,
+      "id": 32,
       "kind": "add",
       "new": "sgp1",
       "note": null,
@@ -148,7 +165,7 @@
       "at": "2026-11-24T10:00:00Z",
       "card": "gone-box",
       "field": "account",
-      "id": 29,
+      "id": 31,
       "kind": "add",
       "new": "do-prod",
       "note": null,
@@ -159,7 +176,7 @@
       "at": "2026-11-24T10:00:00Z",
       "card": "gone-box",
       "field": "type",
-      "id": 28,
+      "id": 30,
       "kind": "add",
       "new": "droplet",
       "note": null,
@@ -167,5 +184,12 @@
     }
   ],
   "log_total": 7,
-  "mounts": []
+  "mounts": [],
+  "unavailable": {
+    "check": "gone-box is destroyed; check needs running",
+    "ssh": "gone-box is destroyed; ssh needs running",
+    "start_plan": "gone-box is destroyed; start needs stopped",
+    "stop_plan": "gone-box is destroyed; stop needs running",
+    "tunnel": "gone-box is destroyed; tunnel needs running"
+  }
 }
