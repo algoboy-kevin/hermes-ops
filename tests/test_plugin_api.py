@@ -537,7 +537,7 @@ def _ops22_seed() -> Path:
     try:
         store.put_sync_run(con, "do-prod", "sgp1", proposal_id="p-old", calls=3, denied=0,
                            now="2026-11-25T12:00:00Z")
-        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p-new", calls=5,
+        store.put_sync_run(con, "kevin", "ap-southeast-1", proposal_id="p-new", calls=5,
                            denied=1, now="2026-11-27T11:00:00Z")
         store.replace_untracked(con, "prod", "ap-southeast-1", [
             {"provider_id": "i-900", "provider": "ec2", "size": "t3.micro",
@@ -579,7 +579,7 @@ def test_cards_report_sync_untracked_drift_and_liveness(home, monkeypatch):
         "stale": False,
         "accounts": [                     # the get_sync_runs order: account, region
             {"account": "do-prod", "region": "sgp1", "at": "2026-11-25T12:00:00Z"},
-            {"account": "prod", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
+            {"account": "kevin", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
         ],
     }
     assert summary["untracked"] == 2
@@ -624,7 +624,7 @@ def test_sync_stale_flag_uses_the_one_day_threshold(home, monkeypatch):
     """25 h old is stale, 23 h is fresh: one rule, the page's 24 h (never `>=`)."""
     con = store.connect()
     try:
-        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p", calls=1, denied=0,
+        store.put_sync_run(con, "kevin", "ap-southeast-1", proposal_id="p", calls=1, denied=0,
                            now="2026-11-26T11:00:00Z")
     finally:
         con.close()
@@ -638,7 +638,7 @@ def test_sync_stale_flag_uses_the_one_day_threshold(home, monkeypatch):
 
     con = store.connect()
     try:
-        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p2", calls=1, denied=0,
+        store.put_sync_run(con, "kevin", "ap-southeast-1", proposal_id="p2", calls=1, denied=0,
                            now="2026-11-26T13:00:00Z")
     finally:
         con.close()

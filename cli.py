@@ -1720,6 +1720,8 @@ def _verb_list(con, args, *, now, json_mode):
     payload = views.list_view(con, state=state, include_destroyed=args.all, now=now,
                               stale_hours=args.stale_hours)
     runs = store.get_sync_runs(con)
+    scanned = syncer.scanned_accounts(con)
+    runs = [row for row in runs if row["account"] in scanned]
     sync_info = None
     if runs:
         oldest = max(

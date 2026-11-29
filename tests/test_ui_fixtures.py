@@ -199,7 +199,7 @@ def _seed() -> None:
         # OPS-22: the tables the page's new summary keys and tiles read.
         store.put_sync_run(con, "do-prod", "sgp1", proposal_id="p-old", calls=3, denied=0,
                            now="2026-11-24T12:00:00Z")
-        store.put_sync_run(con, "prod", "ap-southeast-1", proposal_id="p-new", calls=5,
+        store.put_sync_run(con, "kevin", "ap-southeast-1", proposal_id="p-new", calls=5,
                            denied=1, now="2026-11-27T11:00:00Z")
         store.replace_untracked(con, "prod", "ap-southeast-1", [
             {"provider_id": "i-900", "provider": "ec2", "size": "t3.micro",
@@ -303,7 +303,7 @@ def test_the_fixture_covers_every_case_the_page_renders(monkeypatch, tmp_path: P
         "stale": False,
         "accounts": [
             {"account": "do-prod", "region": "sgp1", "at": "2026-11-24T12:00:00Z"},
-            {"account": "prod", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
+            {"account": "kevin", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
         ],
     }
     assert listing["summary"]["untracked"] == 2

@@ -87,6 +87,11 @@ def select_targets(con, *, account=None, provider=None) -> list:
     return targets
 
 
+def scanned_accounts(con) -> set:
+    """The accounts a default sync would scan now (profiles plus DO card contexts)."""
+    return {target.account for target in select_targets(con)}
+
+
 @dataclass
 class ScopeRead:
     provider: str

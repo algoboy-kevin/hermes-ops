@@ -253,13 +253,11 @@ def test_denied_scope_keeps_old_findings_and_gets_no_sync_run(tmp_path):
     con.close()
 
 
-def test_two_accounts_and_regions_get_one_sync_run_each(tmp_path):
+def test_two_regions_get_one_sync_run_each(tmp_path):
     db = tmp_path / "ops.db"
     stub = _aws([
         _inst("i-1", "one", account="kevin", region="eu-west-1"),
         _inst("i-2", "two", account="kevin", region="us-east-1"),
-        _inst("i-3", "three", account="default", region="eu-west-1"),
-        _inst("i-4", "four", account="default", region="us-east-1"),
     ], regions=("eu-west-1", "us-east-1"))
     rc, out, err = _run(db, ["sync"])
     assert (rc, err) == (0, "")
@@ -268,13 +266,11 @@ def test_two_accounts_and_regions_get_one_sync_run_each(tmp_path):
     rows = store.get_sync_runs(con)
     assert [(row["account"], row["region"], row["at"], row["proposal_id"],
              row["calls"], row["denied"]) for row in rows] == [
-        ("default", "eu-west-1", NOW, pid, 2, 0),
-        ("default", "us-east-1", NOW, pid, 2, 0),
         ("kevin", "eu-west-1", NOW, pid, 2, 0),
         ("kevin", "us-east-1", NOW, pid, 2, 0),
     ]
     con.close()
-    assert len(stub.calls) == 6      # two regions calls, four list calls
+    assert len(stub.calls) == 3      # one regions call, two list calls
 
 
 def test_later_sync_clears_findings_for_that_scope_only(tmp_path):

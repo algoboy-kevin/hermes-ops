@@ -64,12 +64,12 @@ def test_parse_max_age_and_age_label():
 def test_select_targets(tmp_path):
     con = _db(tmp_path)
     assert syncer.select_targets(con) == [
-        syncer.Target("aws", "kevin"), syncer.Target("aws", "default"),
+        syncer.Target("aws", "kevin"),
     ]
     _card(con, "do-card", kind="droplet", account="do-prod", region="sgp1")
     _card(con, "do-two", kind="droplet", account="do-2", region="nyc1", state="drafted")
     assert syncer.select_targets(con) == [
-        syncer.Target("aws", "kevin"), syncer.Target("aws", "default"),
+        syncer.Target("aws", "kevin"),
         syncer.Target("digitalocean", "do-2"), syncer.Target("digitalocean", "do-prod"),
     ]
     assert syncer.select_targets(con, account="kevin") == [syncer.Target("aws", "kevin")]
@@ -92,24 +92,22 @@ def test_select_targets(tmp_path):
 
 def test_read_clouds_counts_calls_and_region_flag(tmp_path):
     con = _db(tmp_path)
-    aws = _stub("aws", [_inst(account="kevin", region="eu-west-1"),
-                        _inst(account="default", region="us-east-1", provider_id="i-2")],
+    aws = _stub("aws", [_inst(account="kevin", region="eu-west-1")],
                 regions=["eu-west-1", "us-east-1"])
     targets = syncer.select_targets(con)
     reading = syncer.read_clouds(con, targets)
     assert [(s.provider, s.account, s.region) for s in reading.scopes] == [
         ("aws", "kevin", "eu-west-1"), ("aws", "kevin", "us-east-1"),
-        ("aws", "default", "eu-west-1"), ("aws", "default", "us-east-1"),
     ]
     assert all(s.calls == 2 and s.denied == 0 and s.error is None for s in reading.scopes)
-    assert (reading.calls, reading.denied, reading.unknown) == (8, 0, [])
-    assert len(aws.calls) == 2 + 4      # one regions call per account, four list calls
+    assert (reading.calls, reading.denied, reading.unknown) == (4, 0, [])
+    assert len(aws.calls) == 1 + 2      # one regions call, two list calls
 
     aws.calls.clear()
     reading = syncer.read_clouds(con, targets, region="eu-west-1")
-    assert [s.region for s in reading.scopes] == ["eu-west-1", "eu-west-1"]
+    assert [s.region for s in reading.scopes] == ["eu-west-1"]
     assert all(s.calls == 1 for s in reading.scopes)
-    assert [call[0] for call in aws.calls] == ["list_instances", "list_instances"]
+    assert [call[0] for call in aws.calls] == ["list_instances"]
     con.close()
 
 

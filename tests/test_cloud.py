@@ -265,7 +265,7 @@ def test_real_providers_no_longer_raise_not_implemented_for_describe_start_stop(
 
 
 def test_constants_are_exact():
-    assert cloud.AWS_PROFILES == ("kevin", "default")
+    assert cloud.AWS_PROFILES == ("kevin",)
     assert cloud.AWS_FALLBACK_REGIONS == (
         "us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-west-1", "eu-west-2",
         "eu-west-3", "eu-central-1", "eu-north-1", "ap-south-1", "ap-northeast-1",

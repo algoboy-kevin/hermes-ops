@@ -73,6 +73,7 @@ _plugin_package()
 cost = importlib.import_module(f"{_PKG}.cost")
 model = importlib.import_module(f"{_PKG}.model")
 store = importlib.import_module(f"{_PKG}.store")
+syncer = importlib.import_module(f"{_PKG}.syncer")
 views = importlib.import_module(f"{_PKG}.views")
 
 router = APIRouter()
@@ -206,6 +207,8 @@ def _sync_summary(con, now) -> Optional[dict]:
     """
     try:
         runs = store.get_sync_runs(con)
+        scanned = syncer.scanned_accounts(con)
+        runs = [run for run in runs if run["account"] in scanned]
     except sqlite3.OperationalError:        # a store older than the sync_run table
         return None
     if not runs:
