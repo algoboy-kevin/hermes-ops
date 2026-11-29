@@ -35,6 +35,8 @@ class Instance:
     storage_gb: Optional[int] = None
     address: Optional[str] = None
     launched_at: Optional[str] = None
+    key_name: Optional[str] = None
+    purpose: Optional[str] = None
 
     def as_dict(self) -> dict:
         return asdict(self)

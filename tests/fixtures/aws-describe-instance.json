@@ -1,0 +1,165 @@
+{
+  "Reservations": [
+    {
+      "ReservationId": "r-09acd8a1e5e2c7018",
+      "OwnerId": "111122223333",
+      "Groups": [],
+      "Instances": [
+        {
+          "Architecture": "arm64",
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/sda1",
+              "Ebs": {
+                "AttachTime": "2026-11-11T11:07:14+00:00",
+                "DeleteOnTermination": true,
+                "Status": "attached",
+                "VolumeId": "vol-0123456789abcdef0"
+              }
+            }
+          ],
+          "ClientToken": "16afc5e9-267f-4110-a94e-42f2decd11df",
+          "EbsOptimized": false,
+          "EnaSupport": true,
+          "Hypervisor": "xen",
+          "NetworkInterfaces": [
+            {
+              "Association": {
+                "IpOwnerId": "amazon",
+                "PublicDnsName": "ec2-203-0-113-54.ap-northeast-1.compute.amazonaws.com",
+                "PublicIp": "203.0.113.54"
+              },
+              "Attachment": {
+                "AttachTime": "2026-11-11T11:07:13+00:00",
+                "AttachmentId": "eni-attach-0e5e9a9b8fa5bb7f2",
+                "DeleteOnTermination": true,
+                "DeviceIndex": 0,
+                "Status": "attached",
+                "NetworkCardIndex": 0
+              },
+              "Description": "",
+              "Groups": [
+                {
+                  "GroupId": "sg-0123456789abcdef0",
+                  "GroupName": "gms-dev"
+                }
+              ],
+              "Ipv6Addresses": [],
+              "MacAddress": "0e:ff:f6:c0:88:a7",
+              "NetworkInterfaceId": "eni-0123456789abcdef0",
+              "OwnerId": "111122223333",
+              "PrivateDnsName": "ip-10-0-0-13.ap-northeast-1.compute.internal",
+              "PrivateIpAddress": "10.0.0.13",
+              "PrivateIpAddresses": [
+                {
+                  "Association": {
+                    "IpOwnerId": "amazon",
+                    "PublicDnsName": "ec2-203-0-113-54.ap-northeast-1.compute.amazonaws.com",
+                    "PublicIp": "203.0.113.54"
+                  },
+                  "Primary": true,
+                  "PrivateDnsName": "ip-10-0-0-13.ap-northeast-1.compute.internal",
+                  "PrivateIpAddress": "10.0.0.13"
+                }
+              ],
+              "SourceDestCheck": true,
+              "Status": "in-use",
+              "SubnetId": "subnet-0123456789abcdef0",
+              "VpcId": "vpc-0123456789abcdef0",
+              "InterfaceType": "interface",
+              "Operator": {
+                "Managed": false
+              }
+            }
+          ],
+          "RootDeviceName": "/dev/sda1",
+          "RootDeviceType": "ebs",
+          "SecurityGroups": [
+            {
+              "GroupId": "sg-0123456789abcdef0",
+              "GroupName": "gms-dev"
+            }
+          ],
+          "SourceDestCheck": true,
+          "Tags": [
+            {
+              "Key": "Name",
+              "Value": "gms-storage1-fit"
+            },
+            {
+              "Key": "Purpose",
+              "Value": "STORAGE1 8GiB ARM fit test"
+            }
+          ],
+          "VirtualizationType": "hvm",
+          "CpuOptions": {
+            "CoreCount": 2,
+            "ThreadsPerCore": 1
+          },
+          "CapacityReservationSpecification": {
+            "CapacityReservationPreference": "open"
+          },
+          "HibernationOptions": {
+            "Configured": false
+          },
+          "MetadataOptions": {
+            "State": "applied",
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 2,
+            "HttpEndpoint": "enabled",
+            "HttpProtocolIpv6": "disabled",
+            "InstanceMetadataTags": "disabled"
+          },
+          "EnclaveOptions": {
+            "Enabled": false
+          },
+          "BootMode": "uefi",
+          "PlatformDetails": "Linux/UNIX",
+          "UsageOperation": "RunInstances",
+          "UsageOperationUpdateTime": "2026-11-11T11:07:13+00:00",
+          "PrivateDnsNameOptions": {
+            "HostnameType": "ip-name",
+            "EnableResourceNameDnsARecord": false,
+            "EnableResourceNameDnsAAAARecord": false
+          },
+          "MaintenanceOptions": {
+            "AutoRecovery": "default"
+          },
+          "CurrentInstanceBootMode": "uefi",
+          "NetworkPerformanceOptions": {
+            "BandwidthWeighting": "default"
+          },
+          "Operator": {
+            "Managed": false
+          },
+          "InstanceId": "i-0123456789abcdef0",
+          "ImageId": "ami-0123456789abcdef0",
+          "State": {
+            "Code": 16,
+            "Name": "running"
+          },
+          "PrivateDnsName": "ip-10-0-0-13.ap-northeast-1.compute.internal",
+          "PublicDnsName": "ec2-203-0-113-54.ap-northeast-1.compute.amazonaws.com",
+          "StateTransitionReason": "",
+          "KeyName": "example-key",
+          "AmiLaunchIndex": 0,
+          "ProductCodes": [],
+          "InstanceType": "t4g.large",
+          "LaunchTime": "2026-11-26T13:35:43+00:00",
+          "Placement": {
+            "GroupName": "",
+            "Tenancy": "default",
+            "AvailabilityZone": "ap-northeast-1d"
+          },
+          "Monitoring": {
+            "State": "disabled"
+          },
+          "SubnetId": "subnet-0123456789abcdef0",
+          "VpcId": "vpc-0123456789abcdef0",
+          "PrivateIpAddress": "10.0.0.13",
+          "PublicIpAddress": "203.0.113.54"
+        }
+      ]
+    }
+  ]
+}

@@ -605,6 +605,22 @@ def _card_holding(con, provider_id):
     return None if row is None else row[0]
 
 
+def _adopt_live(card_type, account, region, provider_id):
+    """The one read-only describe `adopt` makes (OPS-29): a failed read is no refusal."""
+
+    def skipped(message):
+        return ("note: live read skipped (%s): address, launch time and CPU not"
+                " recorded" % (message,))
+
+    try:
+        kind = providers.provider_kind_for(card_type)
+        cloud.ensure_registered(kind)
+        live = providers.get(kind).describe(account, region, provider_id)
+    except (providers.ProviderError, NotImplementedError) as exc:
+        return None, skipped(getattr(exc, "message", str(exc)))
+    return (live, None) if live is not None else (None, skipped("instance not found"))
+
+
 def _verb_adopt(con, args, context, *, actor, now, json_mode):
     """Create one drafted card from the last sync's untracked row.
 
@@ -672,6 +688,23 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
     # A stopped instance would need drafted -> stopped, which the state machine
     # forbids. Refuse before add_card so a refusal never leaves a half card.
     model.check_transition("drafted", observed["state"])
+    # One read-only describe, after every refusal and before the first write (OPS-29):
+    # the facts land in the same observation that records state and size. A failed or
+    # empty read never fails the adopt; it only leaves the facts unrecorded.
+    live, live_note = _adopt_live(card_type, row["account"], row["region"], provider_id)
+    recorded, proposed = {}, []
+    if live is not None:
+        for field, value in (("address", live.address), ("launched_at", live.launched_at),
+                             ("cpu_count", live.cpu_count), ("ram_mb", live.ram_mb),
+                             ("storage_gb", live.storage_gb)):
+            if value is not None:
+                # Coerced here: a malformed fact must refuse BEFORE add_card writes.
+                recorded[field] = model.coerce(field, value)
+        observed.update(recorded)
+        for field, value in (("purpose", live.purpose), ("key_pointer", live.key_name)):
+            if value:
+                fields[field] = value
+                proposed.append(field)
     context["values"] = dict(fields)
     how = "adopt %s" % provider_id
 
@@ -679,6 +712,9 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
         note = args.note
         if suffix:
             note = (note + "; " if note else "") + suffix
+        if proposed:
+            note = ((note + "; " if note else "")
+                    + "proposed from the cloud: " + ", ".join(proposed))
         store.add_card(con, args.name, fields, actor=actor, note=note, now=now)
     except model.Refused as exc:
         if exc.rule == "duplicate":
@@ -690,6 +726,7 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
             )
         raise
     store.observe_card(con, args.name, observed, how=how, incarnation=provider_id,
+                       started_at=(live.launched_at if live is not None else None),
                        actor=actor, now=now)
 
     card = store.get_card(con, args.name)
@@ -709,6 +746,7 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
         "size_slug": card["size_slug"],
         "incarnation": provider_id,
     }
+    seen.update(recorded)
     missing = [field for field in ADOPT_MISSING_FIELDS if card.get(field) is None]
     dry_run = bool(getattr(args, "dry_run", False))
 
@@ -722,7 +760,7 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
             "observed": seen,
             "missing": missing,
         }
-        return EXIT_OK, json.dumps(payload) + "\n", ""
+        return EXIT_OK, json.dumps(payload) + "\n", (live_note + "\n" if live_note else "")
 
     prefix = "(dry run) " if dry_run else ""
     lines = [
@@ -732,9 +770,12 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
             _value_text(seen["incarnation"]),
         ),
     ]
+    if recorded:
+        lines.append(prefix + "recorded  " + " ".join(
+            "%s=%s" % (field, _value_text(value)) for field, value in recorded.items()))
     lines += [prefix + "missing  " + field for field in (missing or ["none"])]
     lines.append(prefix + "next: hermes ops set %s FIELD=VALUE ..." % args.name)
-    return EXIT_OK, "\n".join(lines) + "\n", ""
+    return EXIT_OK, "\n".join(lines) + "\n", (live_note + "\n" if live_note else "")
 
 
 # --- check: one probe, fixed whitelist, actor `check` (OPS-8) ---------------------

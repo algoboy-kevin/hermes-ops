@@ -94,6 +94,8 @@ def parse_aws_instances(account, region, payload) -> list:
                 ram_mb=None, storage_gb=None,
                 address=raw.get("PublicIpAddress") or None,
                 launched_at=_normalise_stamp(raw.get("LaunchTime")),
+                key_name=raw.get("KeyName") or None,
+                purpose=tags.get("Purpose") or tags.get("Name") or None,
             ))
     return instances
 

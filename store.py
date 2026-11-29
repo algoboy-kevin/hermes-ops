@@ -357,8 +357,12 @@ def set_card(con: sqlite3.Connection, name, fields, *, mounts=None, actor="agent
 
 
 def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
-                 incarnation=None, actor="agent", now=None) -> list:
-    """Write observed fields, mounts and incarnations; always stamp the observation."""
+                 incarnation=None, started_at=None, actor="agent", now=None) -> list:
+    """Write observed fields, mounts and incarnations; always stamp the observation.
+
+    `started_at` opens a new incarnation at the instance's own launch time (OPS-29);
+    None keeps today's behaviour, the observation stamp.
+    """
     stamp = now or now_utc()
     if how is None or not str(how).strip():
         raise model.Refused("how_required", "observe needs --how: say how the facts were seen",
@@ -375,6 +379,9 @@ def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
     provider_id = None
     if incarnation is not None and str(incarnation).strip():
         provider_id = str(incarnation).strip()
+    begins_at = stamp
+    if started_at is not None and str(started_at).strip():
+        begins_at = str(started_at).strip()
 
     new_state = values.get("state")
     changes = []
@@ -403,7 +410,7 @@ def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
                 con.execute(
                     "INSERT INTO incarnation (card, n, provider_id, started_at)"
                     " VALUES (?, ?, ?, ?)",
-                    (name, highest + 1, provider_id, stamp),
+                    (name, highest + 1, provider_id, begins_at),
                 )
                 _append_log(con, stamp, name, "incarnation", None, provider_id, "observe",
                             actor, how_text)
@@ -418,7 +425,7 @@ def observe_card(con: sqlite3.Connection, name, fields, *, how, mounts=None,
                 con.execute(
                     "INSERT INTO incarnation (card, n, provider_id, started_at)"
                     " VALUES (?, ?, ?, ?)",
-                    (name, open_row["n"] + 1, provider_id, stamp),
+                    (name, open_row["n"] + 1, provider_id, begins_at),
                 )
                 _append_log(con, stamp, name, "incarnation", None, provider_id, "observe",
                             actor, how_text)
