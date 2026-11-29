@@ -225,7 +225,7 @@ def _sync_summary(con, now) -> Optional[dict]:
 def _untracked_list(con) -> list:
     """Every untracked row the last sync left, in `list_untracked` order, sans seen_at."""
     try:
-        rows = store.list_untracked(con)
+        rows = store.list_untracked(con, hide_known=True)
     except sqlite3.OperationalError:        # a store older than the untracked table
         return []
     return [

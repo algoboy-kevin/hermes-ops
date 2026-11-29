@@ -89,7 +89,7 @@ def _prompt_section(session_info=None) -> str:
                 return ""
             summary = views.list_view(con, now=store.now_utc())["summary"]
             drift = len(store.list_drift(con))
-            untracked = len(store.list_untracked(con))
+            untracked = len(store.list_untracked(con, hide_known=True))
         finally:
             con.close()
         return _hint_text(count, summary["stale"], drift, untracked, summary["unpriced"])

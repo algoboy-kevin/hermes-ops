@@ -683,7 +683,16 @@ def replace_untracked(con: sqlite3.Connection, account, region, rows, *, now=Non
     return written
 
 
-def list_untracked(con: sqlite3.Connection) -> list:
+def list_untracked(con: sqlite3.Connection, hide_known: bool = False) -> list:
+    if hide_known:
+        return [
+            dict(row) for row in con.execute(
+                "SELECT provider_id, provider, account, region, size, state, dollars_per_day,"
+                " seen_at FROM untracked WHERE provider_id NOT IN"
+                " (SELECT provider_id FROM incarnation)"
+                " ORDER BY provider, account, region, provider_id"
+            )
+        ]
     return [
         dict(row) for row in con.execute(
             "SELECT provider_id, provider, account, region, size, state, dollars_per_day,"

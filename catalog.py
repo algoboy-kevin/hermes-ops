@@ -163,6 +163,21 @@ def enrich(entry, spec, region, fields):
     if entry.get("disk_gb") is not None: observed["storage_gb"] = entry["disk_gb"]
     return fields, observed, "catalog:%s@%s" % (spec, entry["date"]), suffix
 
+def apply_fields(entry, spec, region, card):
+    """The empty fields `catalog apply` may fill on an existing card."""
+    fields = {key: card.get(key) for key in ("running_rate", "stopped_rate")}
+    declared, observed, how, suffix = enrich(entry, spec, region, fields)
+    observed = {key: value for key, value in observed.items()
+                if key != "size_slug" and value is not None and card.get(key) is None}
+    declared = {key: value for key, value in declared.items()
+                if value is not None and card.get(key) is None}
+    rates = any(key in declared for key in ("running_rate", "stopped_rate"))
+    if rates and card.get("rate_source") is None:
+        declared["rate_source"] = "catalog"
+    else:
+        declared.pop("rate_source", None)
+    return declared, observed, how, suffix
+
 def list_view(entries, provider=None):
     """Sorted text lines and JSON rows."""
     lines, rows = [], []

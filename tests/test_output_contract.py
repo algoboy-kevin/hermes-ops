@@ -354,6 +354,18 @@ def _seed_catalog(db, monkey):
     return ["catalog", "list", "{json}"]
 
 
+def _seed_catalog_apply(db, monkey):
+    path = store.hermes_home() / "ops" / "catalog.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "specs": {"t4g.large": {
+        "provider": "aws", "arch": "arm64", "vcpu": 2, "ram_mb": 8192,
+        "disk_gb": None, "date": "2026-11-29", "prices": {"eu-west-1": {
+            "hour": 0.0864, "day": 2.0736, "source": "AWS price list",
+            "date": "2026-11-24"}}}}}), encoding="utf-8")
+    _card(db, size_slug="t4g.large", cpu_count=2)
+    return ["catalog", "apply", NAME, "{json}"]
+
+
 #: name -> (seed, argv with a `{json}` marker, the key set the payload emits today).
 SUCCESS = {
     "sync": (_seed_sync, frozenset({"ok", "exit", "fresh", "proposal"})),
@@ -376,6 +388,8 @@ SUCCESS = {
     "lint": (_seed_lint, frozenset({"findings"})),
     "log": (_seed_log, frozenset({"log", "log_total"})),
     "catalog": (_seed_catalog, frozenset({"ok", "exit", "specs"})),
+    "catalog_apply": (_seed_catalog_apply, frozenset({
+        "ok", "exit", "dry_run", "card", "changes"})),
 }
 
 

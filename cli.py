@@ -234,6 +234,9 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
     p_cat_ref.add_argument("--provider", choices=("aws", "digitalocean"), default=None)
     p_cat_ref.add_argument("--account", default=None)
     p_cat_ref.add_argument("--spec", dest="specs", default=None)
+    p_cat_apply = cat_subs.add_parser("apply", help="Fill an existing card from the catalog")
+    p_cat_apply.add_argument("name")
+    _write_options(p_cat_apply, note=False)
     for p in (p_cat_list, p_cat_show, p_cat_set, p_cat_ref):
         p.add_argument("--json", dest="json_out", action="store_true", default=False)
     p_sync = subs.add_parser("sync", help="Scan the clouds and print a proposal")
@@ -379,6 +382,8 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
     if action == "catalog":
+        if getattr(args, "catalog_action", None) == "apply":
+            return _catalog_apply(args, context, db=db, actor=actor, now=now, json_mode=json_mode)
         return _verb_catalog(args, context, now=now, json_mode=json_mode)
     if (action in WRITE_VERBS or action in CLOUD_VERBS or action in LIFECYCLE_VERBS
             or action in ACCESS_VERBS):
@@ -484,6 +489,41 @@ def _verb_catalog(args, context, *, now, json_mode):
         return catalog.dispatch(args, now=now, json_mode=json_mode)
     except catalog.CatalogError as exc:
         raise model.Refused(exc.rule, str(exc))
+
+
+def _catalog_apply(args, context, *, db, actor, now, json_mode):
+    name = args.name
+    dry = bool(getattr(args, "dry_run", False))
+    con, cleanup = _open_write_store(db, dry_run=dry)
+    try:
+        card = store.get_card(con, name)
+        if card is None:
+            raise model.Refused("unknown_card", "no card named %r" % name, field="name")
+        if card["state"] == "destroyed":
+            raise model.Refused("state", "card %r is destroyed" % name, field="name")
+        spec = card.get("size_slug")
+        if not spec:
+            raise model.Refused("unknown_spec", "card %r has no size_slug; try: hermes ops catalog list" % name)
+        try:
+            entry = catalog.load().get(spec)
+        except catalog.CatalogError as exc:
+            raise model.Refused(exc.rule, str(exc))
+        if entry is None:
+            raise model.Refused("unknown_spec", "unknown spec %r; try: hermes ops catalog list" % spec)
+        declared, observed, how, suffix = catalog.apply_fields(entry, spec, card["region"], card)
+        if not declared and not observed:
+            if json_mode:
+                payload = {"ok": True, "exit": EXIT_OK, "dry_run": dry, "card": name, "changes": [], "filled": []}
+                return EXIT_OK, json.dumps(payload) + "\n", ""
+            return EXIT_OK, ("(dry run) " if dry else "") + "nothing to fill\n", ""
+        mark = _log_mark(con)
+        if observed:
+            store.observe_card(con, name, observed, how=how, actor=actor, now=now)
+        if declared:
+            store.set_card(con, name, declared, note=suffix, actor=actor, now=now)
+        return _write_result("apply", name, _rows_since(con, name, mark), args=args, now=now, json_mode=json_mode)
+    finally:
+        cleanup()
 
 
 def _verb_add(con, args, context, *, actor, now, json_mode):
@@ -1688,7 +1728,8 @@ def _verb_list(con, args, *, now, json_mode):
         )
         sync_info = {
             "oldest_age_s": oldest, "scopes": len(runs),
-            "drift": len(store.list_drift(con)), "untracked": len(store.list_untracked(con)),
+            "drift": len(store.list_drift(con)),
+            "untracked": len(store.list_untracked(con, hide_known=True)),
         }
     if json_mode:
         data = dict(payload)
