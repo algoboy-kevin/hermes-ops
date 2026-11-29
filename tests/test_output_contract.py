@@ -45,7 +45,7 @@ SPEC = "8080:localhost:80"
 #: The v0.2.0 verb set of S4 (the four loud stubs are tested separately).
 VERBS = frozenset({
     "add", "adopt", "check", "lint", "list", "log", "observe", "run", "set",
-    "show", "ssh", "start", "stop", "sync", "tunnel",
+    "show", "ssh", "start", "stop", "sync", "tunnel", "catalog",
 })
 
 #: The ssh family: their `| try: ssh ...` clause is the try clause (ruling 9).
@@ -350,6 +350,10 @@ def _seed_log(db, monkey):
     return ["log", "{json}"]
 
 
+def _seed_catalog(db, monkey):
+    return ["catalog", "list", "{json}"]
+
+
 #: name -> (seed, argv with a `{json}` marker, the key set the payload emits today).
 SUCCESS = {
     "sync": (_seed_sync, frozenset({"ok", "exit", "fresh", "proposal"})),
@@ -371,6 +375,7 @@ SUCCESS = {
         "cards", "summary", "fleet_dollars_per_day", "unpriced", "cards_total"})),
     "lint": (_seed_lint, frozenset({"findings"})),
     "log": (_seed_log, frozenset({"log", "log_total"})),
+    "catalog": (_seed_catalog, frozenset({"ok", "exit", "specs"})),
 }
 
 
@@ -558,6 +563,13 @@ def _seed_busy(db, monkey):
     return None
 
 
+def _seed_bad_catalog(db, monkey):
+    path = store.hermes_home() / "ops" / "catalog.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    return None
+
+
 def _seed_ssh_error(db, monkey):
     _access_card(db)
     sshrun.set_runner(sshrun.StubSsh(error=sshrun.SshError("timeout", "no route to host")))
@@ -636,6 +648,8 @@ REFUSALS = {
     "probe": ("probe", _seed_probe_error, ["check", "gms-recorder", "{json}"], False),
     "busy": ("busy", _seed_busy, ["list", "{json}"], False),
     "store": ("store", _seed_broken_store, ["show", NAME, "{json}"], False),
+    "unknown_spec": ("unknown_spec", _seed_card, ["catalog", "show", "nope", "{json}"], False),
+    "catalog_file": ("catalog_file", _seed_bad_catalog, ["catalog", "list", "{json}"], False),
 }
 
 

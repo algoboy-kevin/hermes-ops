@@ -27,10 +27,11 @@ from pathlib import Path
 from typing import Tuple
 
 try:
-    from . import (access, cloud, cost, egress, lifecycle, model, plan, probe, providers,
-                   sshrun, store, syncer, views)
+    from . import (access, catalog, cloud, cost, egress, lifecycle, model, plan, probe,
+                   providers, sshrun, store, syncer, views)
 except ImportError:
     import access  # type: ignore[no-redef]
+    import catalog  # type: ignore[no-redef]
     import cloud  # type: ignore[no-redef]
     import cost  # type: ignore[no-redef]
     import egress  # type: ignore[no-redef]
@@ -66,7 +67,8 @@ CLOUD_VERBS = ("sync",)
 #: OPS-8: check writes observed fields and mounts with actor `check`.
 WRITE_VERBS = ("add", "set", "observe", "adopt", "check")
 READ_VERBS = ("show", "list", "log", "lint")
-VERB_NAMES = WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS + ACCESS_VERBS
+VERB_NAMES = (WRITE_VERBS + READ_VERBS + CLOUD_VERBS + LIFECYCLE_VERBS + ACCESS_VERBS
+              + ("catalog",))
 
 STUB_MESSAGE = "hermes ops %s: NOT IMPLEMENTED in v0.2.0 (planned: v0.3.0 or later)"
 
@@ -92,6 +94,7 @@ USAGE_LINES = (
     "  ssh NAME [--print] [--actor A] [--json]",
     "  run NAME [--timeout N] [--actor A] [--json] -- CMD...",
     "  tunnel NAME -L [BIND:]PORT:HOST:PORT [--print] [--actor A] [--json]",
+    "  catalog list [--provider P] | show SPEC | set-price SPEC REGION --hour N --source T | refresh --provider digitalocean --account A --spec SLUG[,SLUG...]  [--json]",
     "  destroy create deploy fetch   (not implemented yet)",
     "",
     "write verbs take --dry-run (same checks on a throwaway copy), --actor and --json;",
@@ -155,6 +158,7 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
         else:
             p_add.add_argument(option, dest=field, default=None, help=help_text)
     _write_options(p_add, note=True)
+    p_add.add_argument("--spec", default=None, help="Catalog spec: fills type, size and rates")
 
     p_set = subs.add_parser("set", help="Change declared fields of a card")
     p_set.add_argument("name", help="Card name")
@@ -210,6 +214,28 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
     p_lint.add_argument("--json", dest="json_out", action="store_true", default=False,
                         help="Print one JSON object")
 
+    p_cat = subs.add_parser("catalog", help="Read and write the offline spec catalog")
+    cat_subs = p_cat.add_subparsers(dest="catalog_action", metavar="ACTION")
+    p_cat_list = cat_subs.add_parser("list", help="One line per spec")
+    p_cat_list.add_argument("--provider", default=None)
+    p_cat_show = cat_subs.add_parser("show", help="Every field and price of one spec")
+    p_cat_show.add_argument("spec")
+    p_cat_set = cat_subs.add_parser("set-price", help="Write one price")
+    p_cat_set.add_argument("spec")
+    p_cat_set.add_argument("region")
+    p_cat_set.add_argument("--hour", type=float, default=None)
+    p_cat_set.add_argument("--source", default=None)
+    p_cat_set.add_argument("--stopped-day", dest="stopped_day", type=float, default=None)
+    p_cat_set.add_argument("--provider", choices=("aws", "digitalocean"), default=None)
+    p_cat_set.add_argument("--vcpu", type=int, default=None)
+    p_cat_set.add_argument("--ram-mb", dest="ram_mb", type=int, default=None)
+    p_cat_set.add_argument("--arch", default=None)
+    p_cat_ref = cat_subs.add_parser("refresh", help="Read DigitalOcean sizes once")
+    p_cat_ref.add_argument("--provider", choices=("aws", "digitalocean"), default=None)
+    p_cat_ref.add_argument("--account", default=None)
+    p_cat_ref.add_argument("--spec", dest="specs", default=None)
+    for p in (p_cat_list, p_cat_show, p_cat_set, p_cat_ref):
+        p.add_argument("--json", dest="json_out", action="store_true", default=False)
     p_sync = subs.add_parser("sync", help="Scan the clouds and print a proposal")
     p_sync.add_argument("--account", default=None,
                         help="AWS profile or doctl context to scan (default: all)")
@@ -352,6 +378,8 @@ def dispatch(args, *, db=None, now=None, tty=None, env=None) -> Tuple[int, str, 
 
 
 def _run_verb(args, action, context, *, db, now, actor, json_mode):
+    if action == "catalog":
+        return _verb_catalog(args, context, now=now, json_mode=json_mode)
     if (action in WRITE_VERBS or action in CLOUD_VERBS or action in LIFECYCLE_VERBS
             or action in ACCESS_VERBS):
         # sync, start/stop and the access verbs always open the real store: a dry
@@ -451,6 +479,13 @@ def _open_write_store(db, *, dry_run):
 
 # --- write verbs -----------------------------------------------------------------
 
+def _verb_catalog(args, context, *, now, json_mode):
+    try:
+        return catalog.dispatch(args, now=now, json_mode=json_mode)
+    except catalog.CatalogError as exc:
+        raise model.Refused(exc.rule, str(exc))
+
+
 def _verb_add(con, args, context, *, actor, now, json_mode):
     fields = {}
     for field, _help in ADD_FIELDS:
@@ -458,12 +493,40 @@ def _verb_add(con, args, context, *, actor, now, json_mode):
         if value is not None:
             fields[field] = value
     context["name"] = args.name
+    spec_name = getattr(args, "spec", None)
+    note, empty_note, observed, how = args.note, None, None, None
+    if spec_name:
+        try:
+            entry = catalog.load().get(spec_name)
+        except catalog.CatalogError as exc:
+            raise model.Refused(exc.rule, str(exc))
+        if entry is None:
+            raise model.Refused(
+                "unknown_spec", "unknown spec %r; try: hermes ops catalog list" % spec_name)
+        card_type = PROVIDER_TYPES.get(entry["provider"])
+        if fields.get("type") not in (None, card_type):
+            raise model.Refused("enum", "--type disagrees with spec %s" % spec_name)
+        fields["type"] = card_type
+        fields, observed, how, suffix = catalog.enrich(
+            entry, spec_name, fields.get("region"), fields)
+        if suffix:
+            note = (note + "; " if note else "") + suffix
+        else:
+            empty_note = "no catalog price for %s: rates left empty" % fields.get("region")
     context["values"] = dict(fields)
-
     mark = _log_mark(con)
-    store.add_card(con, args.name, fields, actor=actor, note=args.note, now=now)
+    store.add_card(con, args.name, fields, actor=actor, note=note, now=now)
+    if observed:
+        store.observe_card(con, args.name, observed, how=how, actor=actor, now=now)
     rows = _rows_since(con, args.name, mark)
-    return _write_result("add", args.name, rows, args=args, now=now, json_mode=json_mode)
+    result = _write_result("add", args.name, rows, args=args, now=now, json_mode=json_mode)
+    if empty_note:
+        if json_mode:
+            payload = json.loads(result[1]); payload["note"] = empty_note
+            result = (result[0], json.dumps(payload) + "\n", result[2])
+        else:
+            result = (result[0], result[1] + empty_note + "\n", result[2])
+    return result
 
 
 def _verb_set(con, args, context, *, actor, now, json_mode):
@@ -547,6 +610,20 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
         "account": row["account"],
         "region": row["region"],
     }
+    cat_entry, suffix = None, None
+    try:
+        cat_entry = catalog.load().get(row["size"])
+    except catalog.CatalogError:
+        pass                      # W5: a corrupt catalog never breaks adopt
+    if cat_entry is not None:
+        price = catalog.price_for(cat_entry, row["region"])
+        if price and price.get("day") is not None:
+            fields["running_rate"] = price["day"]
+            fields["rate_source"] = "catalog"
+            if price.get("stopped_day") is not None:
+                fields["stopped_rate"] = price["stopped_day"]
+            suffix = "rates from catalog %s %s %s" % (
+                row["size"], row["region"], cat_entry["date"])
     # Coerce before the first write so a malformed row cannot leave a half card.
     observed = {
         "state": model.coerce("state", row["state"]),
@@ -559,7 +636,10 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
     how = "adopt %s" % provider_id
 
     try:
-        store.add_card(con, args.name, fields, actor=actor, note=args.note, now=now)
+        note = args.note
+        if suffix:
+            note = (note + "; " if note else "") + suffix
+        store.add_card(con, args.name, fields, actor=actor, note=note, now=now)
     except model.Refused as exc:
         if exc.rule == "duplicate":
             # add_card raises this under the write lock; keep its rule and name,
@@ -576,6 +656,14 @@ def _verb_adopt(con, args, context, *, actor, now, json_mode):
     if card is None:  # add_card just created it; this is a defensive guard
         raise model.Refused("unknown_card", "adopt did not create %r" % (args.name,),
                             field="name")
+    if cat_entry is not None:
+        extra = {field: cat_entry[key] for field, key in (
+            ("cpu_count", "vcpu"), ("ram_mb", "ram_mb"), ("storage_gb", "disk_gb"))
+            if card.get(field) is None and cat_entry.get(key) is not None}
+        if extra:
+            store.observe_card(con, args.name, extra,
+                               how="catalog:%s@%s" % (row["size"], cat_entry["date"]),
+                               actor=actor, now=now)
     seen = {
         "state": card["state"],
         "size_slug": card["size_slug"],
@@ -1738,6 +1826,8 @@ TRY_BY_RULE = {
     "ssh": "hermes ops {verb} {name} --print",
     "host_key": "ssh-keygen -R {name}",
     "busy": "hermes ops {verb} --help",
+    "unknown_spec": "hermes ops catalog list",
+    "catalog_file": "hermes ops catalog list",
 }
 #: What a rule that is not in TRY_BY_RULE answers: always a command that parses.
 TRY_FALLBACK = "hermes ops {verb} --help"
