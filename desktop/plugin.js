@@ -3,8 +3,8 @@
  *
  * One page for the cloud machines you keep: the header band with the title and the plugin
  * + james versions, one Cards row with the refresh icon, the status chips james counts, an
- * adapter funnel, a grid of card tiles, and the status facts james reports — cost per day,
- * stale and mismatched card paths, findings, derived findings and the next action.
+ * adapter funnel, a grid of card tiles, and the version footer. The page is card-only: the
+ * findings, derived findings, change log and watch live in the card detail a tile opens.
  *
  * Everything comes from the read-only backend at /api/plugins/ops
  * (dashboard/plugin_api.py), which answers with `james --json` envelopes verbatim:
@@ -19,7 +19,7 @@
  *   [ Cards 2                                             <refresh> ]
  *   [ All · 2 | Running · 1 | Stopped · 1 ]                   [funnel]
  *   [ tile ][ tile ] ...
- *   [ Next ][ Cost per day ][ Stale ][ Mismatches ][ Findings ][ Derived findings ]
+ *   [ ops v1.0.0 · james v1.2.0 (schema 1) ]
  *
  * The `core` section below is the pure half: no React, no SDK, no fetch, no DOM and no
  * clock (every `now` is a parameter). tests/ui/core.test.mjs cuts it out and pins it;
@@ -840,129 +840,6 @@ function Tile({ card, onSelect }) {
 }
 
 /**
- * james' cost rows: `status.costs[].card` is a card PATH, printed verbatim and never joined
- * to a tile. `per_day` is the string james sent (`?` stays `?`); a row's finding is its own
- * code, printed beside it.
- */
-function CostStrip({ costs }) {
-  const rows = core.asRows(costs)
-  return h("div", { "data-testid": "cost-strip", style: { display: "flex", flexDirection: "column", gap: 2 } },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Cost per day"),
-    rows.length
-      ? rows.map((row, index) => h("div", {
-        key: text(row && row.card) + ":" + index,
-        "data-testid": "cost-row",
-        "data-card": text(row && row.card),
-        style: {
-          display: "flex", alignItems: "center", gap: 8, padding: "3px 0",
-          borderTop: "1px solid " + UI.stroke
-        }
-      },
-        h("span", {
-          "data-testid": "cost-card",
-          style: { ...mono, fontSize: 11, flex: 1, minWidth: 0, wordBreak: "break-word", color: UI.text }
-        }, text(row && row.card)),
-        h("span", {
-          "data-testid": "cost-value",
-          style: { ...mono, fontSize: 11.5, fontVariantNumeric: "tabular-nums", color: UI.text }
-        }, core.dayCost(row && row.per_day) || "\u2014"),
-        row && row.finding && row.finding.code
-          ? h("span", {
-            "data-testid": "cost-finding",
-            title: text(row.finding.message),
-            style: { fontSize: 10.5, color: "#d29922", whiteSpace: "nowrap" }
-          }, text(row.finding.code))
-          : null))
-      : h("div", { style: mutedText }, "none"))
-}
-
-/** `status.stale[]` / `status.mismatches[]`: the card paths james named, verbatim, or "none". */
-function PathList({ label, paths, testid }) {
-  const rows = core.asRows(paths)
-  return h("div", { "data-testid": testid, "data-count": rows.length, style: { display: "flex", flexDirection: "column", gap: 2 } },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, label),
-    rows.length
-      ? rows.map((path, index) => h("div", {
-        key: text(path) + ":" + index,
-        "data-testid": testid + "-row",
-        style: { ...mono, fontSize: 11, padding: "3px 0", borderTop: "1px solid " + UI.stroke, color: UI.text }
-      }, text(path)))
-      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
-}
-
-/**
- * `findings[]` from /status, /card/{id} or /check: every named field printed as james sent
- * it. `valueLabel` is set for the derived rows, whose value is honestly UNKNOWN — the row
- * itself is not in the backend.
- */
-function FindingList({ label, findings, testid, valueLabel }) {
-  const rows = dialogModel.findingRows(findings)
-  return h("div", { "data-testid": testid, "data-count": rows.length },
-    h("div", { style: { ...sectionLabel, margin: "0 0 2px" } }, label),
-    rows.length
-      ? rows.map((row, index) => h("div", {
-        key: row.code + ":" + index,
-        "data-testid": testid + "-row",
-        "data-code": row.code,
-        style: {
-          display: "flex", flexDirection: "column", gap: 2, padding: "5px 0",
-          borderTop: "1px solid " + UI.stroke
-        }
-      },
-        h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
-          h("span", { style: { ...mono, fontSize: 11, fontWeight: 600, color: UI.text } },
-            row.code || "finding"),
-          row.severity
-            ? h("span", {
-              style: { borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10, color: UI.tertiary }
-            }, row.severity)
-            : null,
-          valueLabel
-            ? h("span", {
-              "data-testid": testid + "-value",
-              title: row.field ? "field: " + row.field : "",
-              style: { ...mono, fontSize: 10.5, color: "#d29922" }
-            }, valueLabel)
-            : null,
-          row.field
-            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.field)
-            : null,
-          row.card
-            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.card)
-            : null),
-        row.message
-          ? h("div", { "data-testid": testid + "-message", style: { fontSize: 11.5, color: UI.text } }, row.message)
-          : null,
-        row.fix
-          ? h("div", { "data-testid": testid + "-fix", style: mutedText }, "fix: " + row.fix)
-          : null))
-      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
-}
-
-/** `status.next.{code,reason,files[],steps[]}` verbatim: the page does not choose work. */
-function NextAction({ next }) {
-  const payload = next || {}
-  const files = core.asRows(payload.files)
-  const steps = core.asRows(payload.steps)
-  return h("div", { "data-testid": "next-action", "data-code": dialogModel.text(payload.code) },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Next"),
-    h("div", { "data-testid": "next-code", style: { ...mono, fontSize: 11.5, fontWeight: 600, color: UI.text } },
-      dialogModel.text(payload.code) || "none"),
-    payload.reason
-      ? h("div", { "data-testid": "next-reason", style: { fontSize: 11.5, color: UI.text, marginTop: 2 } },
-        dialogModel.text(payload.reason))
-      : null,
-    files.length
-      ? h("div", { "data-testid": "next-files", style: { ...mono, fontSize: 10.5, color: UI.quaternary, marginTop: 2 } },
-        files.join(", "))
-      : null,
-    steps.length
-      ? h("ol", { "data-testid": "next-steps", style: { margin: "4px 0 0", paddingLeft: 16, fontSize: 11.5, color: UI.text } },
-        steps.map((step, index) => h("li", { key: index }, dialogModel.text(step))))
-      : null)
-}
-
-/**
  * The five copy controls: one row per template, the exact text in mono, and a Copy button
  * that writes THAT string through the page's one clipboard seam. Nothing here runs james.
  * A template whose fields are missing says why in its note and cannot be copied.
@@ -1403,7 +1280,6 @@ function OpsPage({ ctx }) {
   const visible = cards ? core.filterCards(cards, { tab: nav.tab, ...nav.filters }) : []
   const error = status ? null : failure
   const refreshError = status ? failure : null
-  const empty = Boolean(status) && cards !== null && cards.length === 0
 
   const content = () => {
     if (error) {
@@ -1483,26 +1359,6 @@ function OpsPage({ ctx }) {
       h("div", { className: "flex min-h-0 flex-1 gap-3" },
         h("div", { className: "flex-1 min-w-0 overflow-auto" },
           content(),
-          status && !empty
-            ? h("div", {
-              "data-testid": "status-panels",
-              style: {
-                marginTop: 20, display: "grid", gap: 16,
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", alignItems: "start"
-              }
-            },
-              status.next ? h(NextAction, { next: status.next }) : null,
-              h(CostStrip, { costs: status.costs }),
-              h(PathList, { label: "Stale", paths: status.stale, testid: "stale-list" }),
-              h(PathList, { label: "Mismatches", paths: status.mismatches, testid: "mismatch-list" }),
-              h(FindingList, { label: "Findings", findings: status.findings, testid: "status-findings" }),
-              h(FindingList, {
-                label: "Derived findings",
-                findings: status.derived_findings,
-                testid: "derived-findings",
-                valueLabel: "UNKNOWN"
-              }))
-            : null,
           h(VersionFooter, { info })))),
 
     nav.selected
