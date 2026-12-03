@@ -179,7 +179,9 @@ def test_core_section_is_pure() -> None:
 #: `filterCards`/`activeFilterCount`/`initialNav`/`navReducer` gained `driftOnly`; nothing
 #: else in the core changed (five hunks: filterCards, activeFilterCount, tileModel,
 #: initialNav+NAV_KEYS, clearFilters).
-CORE_SHA256 = "9667b8d07a38deb5abefeab2ced0ba3ea7553dd324ee8872c7a018df6ed7ed66"
+#: Re-pinned a fifth time by the v1.0.0 version bump (OPS-39): `const VERSION` again, and that
+#: line is the only difference.
+CORE_SHA256 = "45102b6517a8fe0e881106000a17d9aa8227783f5f3a6d7aa3682d5a72ce5d13"
 
 
 def core_bytes(text: str) -> bytes:

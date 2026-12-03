@@ -48,7 +48,8 @@ def test_manifest_fields():
     m = _manifest()
     assert m["name"] == "ops"
     assert m["kind"] == "standalone"
-    assert m["provides_tools"] == ["ops_list", "ops_show", "ops_lint", "ops_sync_proposal"]
+    # OPS-39: the agent surface is retired — no tools, no hooks.
+    assert m["provides_tools"] == []
     assert m["provides_hooks"] == []
     assert isinstance(m["version"], str) and m["version"].count(".") == 2
 
