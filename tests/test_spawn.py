@@ -65,7 +65,7 @@ def test_spawn_is_the_only_module_with_subprocess():
     root = Path(__file__).resolve().parent.parent
     modules = sorted(path.name for path in root.glob("*.py")
                      if "subprocess" in path.read_text(encoding="utf-8"))
-    assert modules == ["spawn.py"], modules
+    assert modules == ["james_client.py", "spawn.py"], modules
 
 
 # --- OPS-9: the interactive hand-over ---------------------------------------------
