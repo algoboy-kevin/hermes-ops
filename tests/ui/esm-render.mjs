@@ -662,50 +662,30 @@ route = registered.find((contribution) => contribution.area === "routes")
   noRenderErrors("R4")
 }
 
-// ========================================================================= R5 status panels
+// ========================================================================= R5 status table removed
 {
   await open({})
-  const panels = one("status-panels")
-  check(Boolean(panels), "R5: the status panels render")
+  check(one("status-panels") === undefined, "R5: the six-panel status table is gone")
+  for (const id of [
+    "cost-strip", "stale-list", "mismatch-list", "status-findings", "derived-findings", "next-action"
+  ]) {
+    check(one(id) === undefined, "R5: no " + id + " on the page")
+  }
 
-  const costs = within(panels, "cost-row")
-  check(costs.length === STATUS.costs.length, "R5: one cost row per status.costs entry")
-  check(JSON.stringify(costs.map((node) => node.props["data-card"])) ===
-    JSON.stringify(STATUS.costs.map((cost) => cost.card)),
-    "R5: the cost rows print james' card paths verbatim, unjoined")
-  check(text(within(costs[0], "cost-value")[0]).trim() === "1.20/day",
-    "R5: the first cost row is james' per_day (got " + JSON.stringify(text(within(costs[0], "cost-value")[0])) + ")")
-  check(text(within(costs[1], "cost-value")[0]).trim() === "?",
-    "R5: the unpriced row keeps ?")
+  check(one("card-grid") !== undefined, "R5: the card grid still renders")
+  check(tiles().length === 2, "R5: one tile per card (got " + tiles().length + ")")
 
-  const stale = within(panels, "stale-list")
-  check(stale.length === 1, "R5: the stale list renders")
-  check(JSON.stringify(within(stale[0], "stale-list-row").map((node) => text(node).trim())) ===
-    JSON.stringify(STATUS.stale), "R5: the stale rows are status.stale verbatim")
-  // mismatches is null in the payload: "none", never a row
-  check(within(panels, "mismatch-list-none").length === 1, "R5: a null mismatches array reads none")
-  check(within(panels, "mismatch-list-row").length === 0, "R5: a null array draws no row")
+  const tabs = byId("status-tab").map((node) => node.props["data-tab"])
+  check(JSON.stringify(tabs) === JSON.stringify(["all"].concat(STATUS.counts.map((row) => row.state))),
+    "R5: the chips still read status.total/status.counts (got " + JSON.stringify(tabs) + ")")
+  check(text(chipOf("all")).trim() === "All \u00b7 " + STATUS.total, "R5: the All chip still shows status.total")
+  check(text(chipOf("running")).trim() === "Running \u00b7 1", "R5: the Running chip still shows its count")
+  check(text(chipOf("stopped")).trim() === "Stopped \u00b7 1", "R5: the Stopped chip still shows its count")
 
-  const findings = within(panels, "status-findings-row")
-  check(findings.length === STATUS.findings.length, "R5: one row per status.findings entry")
-  check(findings[0].props["data-code"] === STATUS.findings[0].code, "R5: the finding carries its code")
-  check(text(within(findings[0], "status-findings-message")[0]).trim() === STATUS.findings[0].message,
-    "R5: the finding message is verbatim")
-  check(text(findings[0]).includes(STATUS.findings[0].fix), "R5: the finding fix is shown")
-
-  const derived = within(panels, "derived-findings-row")
-  check(derived.length === STATUS.derived_findings.length, "R5: one row per derived finding")
-  check(within(derived[0], "derived-findings-value")[0] !== undefined &&
-    text(within(derived[0], "derived-findings-value")[0]).trim() === "UNKNOWN",
-    "R5: a derived row's value is honestly UNKNOWN")
-  check(text(derived[0]).includes(STATUS.derived_findings[0].message),
-    "R5: the derived row shows the finding text")
-
-  check(text(one("next-code")).trim() === STATUS.next.code, "R5: the next code is verbatim")
-  check(text(one("next-reason")).trim() === STATUS.next.reason, "R5: the next reason is verbatim")
-  const steps = flatten(one("next-steps")).filter((node) => !node.component && node.type === "li")
-  check(steps.length === STATUS.next.steps.length,
-    "R5: one step per status.next.steps entry (got " + steps.length + ")")
+  const footer = one("version-footer")
+  check(footer !== undefined, "R5: the version footer still renders")
+  check(footer !== undefined && text(footer).includes("ops v" + INFO.version),
+    "R5: the footer still carries the plugin version")
   noRenderErrors("R5")
 }
 
