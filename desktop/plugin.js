@@ -510,6 +510,11 @@ function commandFlag(name, value) {
   return dialogModel.present(value) ? " " + name + " " + String(value) : ""
 }
 
+/** `--flag "value"` for owner-supplied text that may contain spaces or shell characters. */
+function quotedFlag(name, value) {
+  return dialogModel.present(value) ? " " + name + " " + quoteValue(value) : ""
+}
+
 /** `--port n` only for a real port: james stores 0 for "not declared", so 0 omits the flag. */
 function portFlag(value) {
   const port = Number(value)
@@ -523,13 +528,13 @@ function regionFlags(region) {
     .split(",")
     .map((token) => token.trim())
     .filter((token) => token.length > 0)
-    .map((token) => " --region " + token)
+    .map((token) => " --region " + quoteValue(token))
     .join("")
 }
 
 /** `james ssh <address> [--user u] [--port n] [--key k] --print` — the access flags in order. */
 function accessFlags(input) {
-  return commandFlag("--user", input.user) + portFlag(input.port) + commandFlag("--key", input.key)
+  return quotedFlag("--user", input.user) + portFlag(input.port) + quotedFlag("--key", input.key)
 }
 
 /**
@@ -559,7 +564,7 @@ function build(show, key, input) {
     if (key !== "start" && !reason) missing.push("Reason is required.")
     const flag = key === "start" ? " --how " + quoteValue(values.how) : " --reason " + quoteValue(values.reason)
     const command = VERB_PREFIX[key] + id + flag + regionFlags(values.region) +
-      commandFlag("--account", values.account)
+      quotedFlag("--account", values.account)
     return {
       key, label, verb, command,
       note: SCOPE_NOTE,
@@ -586,8 +591,8 @@ function build(show, key, input) {
   // tunnel: an address and a local mapping are required; remote is optional.
   if (!hasAddress) missing.push(MISSING_ADDRESS)
   if (!local) missing.push("Local is required ([BIND:]PORT:HOST:PORT).")
-  const mapping = local ? " --local " + local : " --local " + quoteValue("")
-  const command = VERB_PREFIX[key] + address + mapping + commandFlag("--remote", values.remote) +
+  const mapping = local ? " --local " + quoteValue(local) : " --local " + quoteValue("")
+  const command = VERB_PREFIX[key] + address + mapping + quotedFlag("--remote", values.remote) +
     accessFlags(values) + " --print"
   return {
     key, label, verb, command,
@@ -617,6 +622,7 @@ export const commandModel = {
   actionInput,
   quoteValue,
   commandFlag,
+  quotedFlag,
   portFlag,
   regionFlags,
   accessFlags,

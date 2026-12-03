@@ -108,12 +108,12 @@ test("test_start_builds_the_exact_plan_step_from_the_owner_input", () => {
   })
   assert.equal(scoped.command,
     "james start gms-recorder --how \"record calls\"" +
-    " --region us-east-1 --region eu-west-1 --account acct-7")
+    ' --region "us-east-1" --region "eu-west-1" --account "acct-7"')
 
   // empty tokens are dropped, the owner's order is kept
   const gaps = build(GMS, "start", { how: "x", region: " , us-east-1 ,, eu-west-1 , " })
   assert.equal(gaps.command,
-    "james start gms-recorder --how \"x\" --region us-east-1 --region eu-west-1")
+    'james start gms-recorder --how "x" --region "us-east-1" --region "eu-west-1"')
 
   // whitespace-only How is not an input
   const blank = build(GMS, "start", { how: "   " })
@@ -131,7 +131,7 @@ test("test_stop_and_destroy_build_the_exact_plan_step", () => {
 
   const destroy = build(GMS, "destroy", { reason: "owner asked", region: "eu-west-1", account: "acct-7" })
   assert.equal(destroy.command,
-    "james destroy gms-recorder --reason \"owner asked\" --region eu-west-1 --account acct-7")
+    'james destroy gms-recorder --reason "owner asked" --region "eu-west-1" --account "acct-7"')
   assert.equal(destroy.complete, true)
 
   // an empty reason is reported, and still no placeholder
@@ -163,6 +163,21 @@ test("test_owner_text_is_quoted_for_a_shell_paste", () => {
   assert.equal(commandOf(GMS, "start", {}), "james start gms-recorder --how \"\"")
 })
 
+// ----------------------------------- every owner-supplied scope/access value is quoted
+test("test_scope_and_access_inputs_are_quoted_too", () => {
+  const start = build(GMS, "start", { how: "x", region: "us east, eu-west", account: "prod west" })
+  assert.equal(start.command,
+    'james start gms-recorder --how "x" --region "us east" --region "eu-west" --account "prod west"')
+  const tunnel = build(GMS, "tunnel", {
+    local: "8080:host:5432", remote: "db host:5432", user: "a b", port: "22", key: "/keys/a b"
+  })
+  assert.equal(tunnel.command,
+    'james tunnel 10.0.0.4 --local "8080:host:5432" --remote "db host:5432"' +
+    ' --user "a b" --port 22 --key "/keys/a b" --print')
+  assert.equal(commandModel.quotedFlag("--user", ""), "")
+  assert.equal(commandModel.quotedFlag("--user", "ubuntu"), ' --user "ubuntu"')
+})
+
 // ------------------------------------------------------------------- SSH
 test("test_ssh_previews_the_declared_access_and_disables_without_an_address", () => {
   const bare = build(GMS, "ssh", {})
@@ -176,20 +191,20 @@ test("test_ssh_previews_the_declared_access_and_disables_without_an_address", ()
   })
   assert.equal(declared.command,
     "james ssh " + "\u2014" +
-    " --user ubuntu --port 22 --key ~/.ssh/kevin-tailscale-tokyo.pem --print")
+    ' --user "ubuntu" --port 22 --key "~/.ssh/kevin-tailscale-tokyo.pem" --print')
   assert.equal(declared.complete, false, "no observed address means nothing to copy")
   assert.equal(declared.copyable, false)
   assert.ok(declared.note.includes("Observed.Address is empty"), declared.note)
 
   // overrides, and port 0/empty omits the flag
   assert.equal(commandOf(GMS, "ssh", { user: "root", port: "2222", key: "~/.ssh/k" }),
-    "james ssh 10.0.0.4 --user root --port 2222 --key ~/.ssh/k --print")
+    'james ssh 10.0.0.4 --user "root" --port 2222 --key "~/.ssh/k" --print')
   assert.equal(commandOf(GMS, "ssh", { port: "0" }), "james ssh 10.0.0.4 --print")
   assert.equal(commandOf(GMS, "ssh", { port: "" }), "james ssh 10.0.0.4 --print")
 
   // flags come in the order --user, --port, --key, then --print last
   const ordered = commandOf(GMS, "ssh", RICH)
-  const order = ["--user ubuntu", "--port 2222", "--key ~/.ssh/id_ed25519", "--print"]
+  const order = ["--user \"ubuntu\"", "--port 2222", "--key \"~/.ssh/id_ed25519\"", "--print"]
   const positions = order.map((part) => ordered.indexOf(part))
   assert.ok(positions.every((position) => position > 0), String(positions))
   assert.deepEqual(positions.slice().sort((a, b) => a - b), positions)
@@ -199,16 +214,16 @@ test("test_ssh_previews_the_declared_access_and_disables_without_an_address", ()
 // ------------------------------------------------------------------- tunnel
 test("test_tunnel_needs_a_local_mapping_and_an_address", () => {
   const plain = build(GMS, "tunnel", { local: "8080:localhost:5432" })
-  assert.equal(plain.command, "james tunnel 10.0.0.4 --local 8080:localhost:5432 --print")
+  assert.equal(plain.command, 'james tunnel 10.0.0.4 --local "8080:localhost:5432" --print')
   assert.equal(plain.complete, true)
   assert.equal(plain.apply, "")
 
   const remote = build(GMS, "tunnel", { local: "8080:localhost:5432", remote: "db.internal:5432" })
   assert.equal(remote.command,
-    "james tunnel 10.0.0.4 --local 8080:localhost:5432 --remote db.internal:5432 --print")
+    'james tunnel 10.0.0.4 --local "8080:localhost:5432" --remote "db.internal:5432" --print')
 
   const bind = build(GMS, "tunnel", { local: "127.0.0.1:8080:localhost:5432" })
-  assert.equal(bind.command, "james tunnel 10.0.0.4 --local 127.0.0.1:8080:localhost:5432 --print")
+  assert.equal(bind.command, 'james tunnel 10.0.0.4 --local "127.0.0.1:8080:localhost:5432" --print')
 
   // local is required
   const missingLocal = build(GMS, "tunnel", {})
@@ -257,7 +272,7 @@ test("test_inputs_are_normalised_and_cards_without_an_id_cannot_copy", () => {
   })
   assert.deepEqual(model.map((entry) => entry.complete), [true, true, true, true, true])
   assert.equal(model[0].command, "james start gms-recorder --how \"record calls\"")
-  assert.equal(model[3].command, "james ssh 10.0.0.4 --user ubuntu --print")
+  assert.equal(model[3].command, 'james ssh 10.0.0.4 --user "ubuntu" --print')
 })
 
 // --------------------------------------------------- no --yes, no plan id
@@ -303,8 +318,8 @@ test("test_port_zero_and_empty_strings_omit_their_flags", () => {
   assert.equal(commandModel.commandFlag("--user", "ubuntu"), " --user ubuntu")
 
   assert.equal(commandModel.regionFlags(""), "")
-  assert.equal(commandModel.regionFlags("a"), " --region a")
-  assert.equal(commandModel.regionFlags("a, b"), " --region a --region b")
+  assert.equal(commandModel.regionFlags("a"), " --region \"a\"")
+  assert.equal(commandModel.regionFlags("a, b"), " --region \"a\" --region \"b\"")
 })
 
 // ------------------------------------------------------------------- notes
