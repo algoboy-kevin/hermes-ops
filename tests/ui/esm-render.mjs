@@ -484,11 +484,13 @@ let pluginModule
 let plugin
 let core
 let dialogModel
+let commandModel
 try {
   pluginModule = await import(pathToFileURL(PLUGIN_PATH).href + "?t=" + Date.now())
   plugin = pluginModule.default
   core = pluginModule.core
   dialogModel = pluginModule.dialogModel
+  commandModel = pluginModule.commandModel
 } catch (err) {
   console.log("FAIL: the plugin failed to import: " + (err && err.stack ? err.stack : err))
   process.exit(1)
@@ -496,6 +498,7 @@ try {
 
 check(typeof core === "object" && core !== null, "R0: named export `core` exists")
 check(typeof dialogModel === "object" && dialogModel !== null, "R0: named export `dialogModel` exists")
+check(typeof commandModel === "object" && commandModel !== null, "R0: named export `commandModel` exists")
 check(plugin && plugin.id === "ops", "R0: plugin id is ops")
 check(plugin && plugin.name === "Ops", "R0: plugin name is Ops")
 check(plugin && typeof plugin.register === "function", "R0: register is a function")
@@ -855,10 +858,90 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(windowStub.opens.length === 0, "R10: the walk opened no window")
   check(writes().length === 0, "R10: no rendered node carries data-write")
   check(timerHits.length === 0, "R10: the page created no timer")
-  check(clipboardWrites.length === 0, "R10: no control copies anything yet (OPS-42 adds them)")
+  check(clipboardWrites.length === 0, "R10: the walk alone copies nothing (a copy is an explicit click)")
   check(renderErrors.length === 0, "R10: no effect threw anywhere in the walk")
   check(all((node) => node.error).length === 0, "R10: no component threw anywhere in the walk")
   console.log("recorded requests: " + recorded.length + " (all GET, read-only: " + (wrong.length === 0) + ")")
+}
+
+// ===================================== R11 copy commands (plan step only)
+{
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "commands: open a card")
+  const model = commandModel.templates(DETAIL["gms-recorder"])
+  check(Boolean(one("command-panel")), "R11: the Commands panel renders in the dialog")
+  check(model.length === 5 && JSON.stringify(model.map((entry) => entry.key)) ===
+    JSON.stringify(["start", "stop", "destroy", "ssh", "tunnel"]),
+    "R11: five templates in the order start, stop, destroy, ssh, tunnel (got " +
+    JSON.stringify(model.map((entry) => entry.key)) + ")")
+
+  for (const entry of model) {
+    const button = one("copy-" + entry.key)
+    check(Boolean(one("command-" + entry.key)), "R11: the " + entry.key + " row renders")
+    check(Boolean(button), "R11: the " + entry.key + " copy button renders")
+    check(text(one("command-text-" + entry.key)).trim() === entry.command,
+      "R11: " + entry.key + " prints its exact template (got " +
+      JSON.stringify(text(one("command-text-" + entry.key))) + ")")
+    check(button.props["data-copyable"] === "1" && button.props.disabled !== true,
+      "R11: " + entry.key + " is copyable on a card with an observed address")
+  }
+
+  // empty Declared fields are omitted from the SSH template, never sent as blanks
+  check(text(one("command-text-ssh")).trim() === "james ssh 10.0.0.4 --print",
+    "R11: SSH omits --user/--port/--key when those fields are empty (got " +
+    JSON.stringify(text(one("command-text-ssh"))) + ")")
+
+  // every press is exactly ONE clipboard write, of exactly that row's text
+  for (const entry of model) {
+    clipboardWrites.length = 0
+    await click("copy-" + entry.key, "copy " + entry.key)
+    check(clipboardWrites.length === 1,
+      "R11: the " + entry.key + " click is exactly one clipboard write (got " + clipboardWrites.length + ")")
+    check(clipboardWrites[0] === entry.command,
+      "R11: the " + entry.key + " click copies its own text (got " + JSON.stringify(clipboardWrites[0]) + ")")
+    check(text(one("copy-" + entry.key)).trim() === "Copied", "R11: the button confirms the copy")
+  }
+
+  // billed verbs explain the apply step in prose; the access verbs need no apply step
+  for (const key of ["start", "stop", "destroy"]) {
+    const apply = one("command-apply-" + key)
+    check(Boolean(apply) && text(apply).trim().length > 0, "R11: " + key + " carries apply prose")
+  }
+  check(one("command-apply-ssh") === undefined, "R11: SSH has no apply step")
+  check(one("command-apply-tunnel") === undefined, "R11: tunnel has no apply step")
+
+  // what is not in the backend is named, never fabricated
+  check(text(one("command-note-start")).includes("[not in backend]"),
+    "R11: start names region/account as [not in backend]")
+  check(text(one("command-note-tunnel")).includes("[not in backend]"),
+    "R11: tunnel names its local/remote mapping as [not in backend]")
+
+  // no copyable string carries the confirmation flag or a plan id
+  const copyable = model.map((entry) => entry.command)
+  check(copyable.every((command) => !command.includes("--yes")), "R11: no copyable command carries --yes")
+  check(copyable.every((command) => !/--plan\b/i.test(command)), "R11: no copyable command carries --plan")
+  check(copyable.every((command) => !/plan[-_ ]?id/i.test(command)), "R11: no copyable command carries a plan id")
+
+  // the stopped card has no observed address: SSH and tunnel cannot be copied
+  await click("dialog-close", "commands: close")
+  clipboardWrites.length = 0
+  await clickNode(tileOf("gms-storage1-fit"), "commands: open the card with no address")
+  for (const key of ["ssh", "tunnel"]) {
+    const button = one("copy-" + key)
+    check(Boolean(button) && button.props["data-copyable"] === "0" && button.props.disabled === true,
+      "R11: " + key + " copy is disabled when Observed.Address is empty")
+    check(button && typeof button.props.onClick !== "function",
+      "R11: a disabled " + key + " button carries no click handler")
+  }
+  // the three billed templates need only the card id, so they stay copyable
+  for (const key of ["start", "stop", "destroy"]) {
+    check(one("copy-" + key).props["data-copyable"] === "1",
+      "R11: " + key + " stays copyable without an address")
+  }
+  check(text(one("command-text-ssh")).trim().includes("\u2014"),
+    "R11: the empty address reads as the em dash")
+  check(clipboardWrites.length === 0, "R11: opening a card copies nothing by itself")
+  noRenderErrors("R11")
 }
 
 // --------------------------------------------------------------------------- verdict

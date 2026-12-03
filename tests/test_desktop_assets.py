@@ -211,9 +211,11 @@ def test_core_section_is_byte_identical_to_part_a() -> None:
 def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:
     """S5 section 5: refetch on focus and on Refresh, never on a timer.
 
-    The page's copy controls are its only clipboard writes (OPS-42 adds them), and all of
-    them go through ONE function: `navigator.clipboard` may appear ONLY as the single call
-    `navigator.clipboard.writeText(`, exactly once, inside `function copyText`.
+    The page's five copy controls are its only clipboard writes (OPS-42), and all of them
+    go through ONE seam: `navigator.clipboard` may appear ONLY as the single call
+    `navigator.clipboard.writeText(`, exactly once, inside `function copyText`. `copyText`
+    itself is defined once and called once — the one handler the five buttons share — so a
+    second clipboard path cannot appear without failing this test.
     """
     text = without_comments(source())
     found = [
@@ -240,7 +242,10 @@ def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> Non
     )
     # One seam, and every caller names it: no second function may reach the clipboard.
     assert text.count("function copyText") == 1, "copyText must be defined exactly once"
-    assert text.count("copyText(") >= 1, "the copyText seam must exist for the copy controls"
+    assert text.count("copyText(") == 2, (
+        "copyText must be defined once and called once — the one handler the five copy "
+        f"controls share — found {text.count('copyText(')} mentions"
+    )
 
 
 #: The renderers OPS-41 deleted, and the fields james does not emit. Their names may not
