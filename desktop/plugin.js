@@ -429,6 +429,130 @@ export const dialogModel = {
 }
 // ===== end dialog model =====
 
+// ===== command model (pure, exported for tests) =====
+/* The copy-command contract (§5 of the OPS-37 architecture): exact `james` text built from
+ * named fields of `show.card`. The page copies these strings and nothing else — it never
+ * runs one, never calls james, and never holds a plan id. Billed verbs carry the PLAN step
+ * only; the apply step is prose.
+ *
+ * `region`, `account` and the tunnel's local/remote mapping are not card fields, so they
+ * are named as [not in backend] in a note and never invented into a command.
+ *
+ * This section reads `dialogModel` (defined directly above) for the one empty mark and the
+ * one "present" test, so both pure halves agree; tests/ui/commands.test.mjs cuts both
+ * sections out together and pins this output.
+ */
+
+const NOT_IN_BACKEND = "[not in backend]"
+
+//: What every billed verb says about scope: the owner adds it, the card does not know it.
+const SCOPE_NOTE = "region and account are " + NOT_IN_BACKEND +
+  " \u2014 add --region/--account yourself when you run this in the CLI"
+
+//: The tunnel's one honest note: the ports are the owner's, not the card's.
+const TUNNEL_NOTE = "the --local/--remote mapping is " + NOT_IN_BACKEND +
+  " \u2014 supply your own bind and host ports"
+
+//: The apply step is prose on purpose: no copyable string carries `--yes` or a plan id.
+const APPLY_PROSE = "The copy above is the plan step only. Review the plan james prints," +
+  " then apply it in a terminal yourself: james v1.2.0 does not return the plan id to" +
+  " this page, so the page cannot run or approve anything."
+
+const OWNER_TEXT = "\"<owner text>\""
+const OWNER_REASON = "\"<owner reason>\""
+const LOCAL_PLACEHOLDER = "<BIND:PORT:HOST:PORT>"
+
+/** `--flag value` only when the field carries a value; an empty field omits the whole flag. */
+function commandFlag(name, value) {
+  return dialogModel.present(value) ? " " + name + " " + String(value) : ""
+}
+
+/** `--port n` only for a real port: james stores 0 for "not declared", so 0 omits the flag. */
+function portFlag(value) {
+  const port = Number(value)
+  if (!Number.isFinite(port) || port <= 0) return ""
+  return " --port " + String(value)
+}
+
+/** The five templates, in order: start, stop, destroy, ssh, tunnel. Each entry carries the
+ *  exact text, the note the page must show, and whether that text may be copied. */
+function commandTemplates(show) {
+  const card = (show && show.card) || {}
+  const declared = card.Declared || {}
+  const observed = card.Observed || {}
+  const id = dialogModel.shown(card.ID)
+  const address = dialogModel.shown(observed.Address)
+  const hasAddress = dialogModel.present(observed.Address)
+  const hasID = dialogModel.present(card.ID)
+  const missingAddress = hasAddress ? "" : "Observed.Address is empty \u2014 nothing to copy."
+  const access = commandFlag("--user", declared.LoginUser) +
+    portFlag(declared.Port) + commandFlag("--key", declared.KeyPointer)
+
+  return [
+    {
+      key: "start",
+      label: "Start",
+      verb: "start",
+      command: "james start " + id + " --how " + OWNER_TEXT,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "stop",
+      label: "Stop",
+      verb: "stop",
+      command: "james stop " + id + " --reason " + OWNER_REASON,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "destroy",
+      label: "Destroy",
+      verb: "destroy",
+      command: "james destroy " + id + " --reason " + OWNER_REASON,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "ssh",
+      label: "SSH",
+      verb: "ssh",
+      command: "james ssh " + address + access + " --print",
+      note: hasAddress
+        ? "--print prints the connection instead of opening one."
+        : missingAddress,
+      apply: "",
+      copyable: hasAddress
+    },
+    {
+      key: "tunnel",
+      label: "Tunnel",
+      verb: "tunnel",
+      command: "james tunnel " + address + " --local " + LOCAL_PLACEHOLDER + access + " --print",
+      note: hasAddress ? TUNNEL_NOTE : TUNNEL_NOTE + ". " + missingAddress,
+      apply: "",
+      copyable: hasAddress
+    }
+  ]
+}
+
+export const commandModel = {
+  NOT_IN_BACKEND,
+  SCOPE_NOTE,
+  TUNNEL_NOTE,
+  APPLY_PROSE,
+  OWNER_TEXT,
+  OWNER_REASON,
+  LOCAL_PLACEHOLDER,
+  commandFlag,
+  portFlag,
+  templates: commandTemplates
+}
+// ===== end command model =====
+
 /*
  * The page: header band, one tab strip, the status chips james counts, the adapter funnel,
  * the tile grid, the status strips and the card dialog. Layout-critical values are INLINE
@@ -831,14 +955,68 @@ function NextAction({ next }) {
 }
 
 /**
+ * The five copy controls: one row per template, the exact text in mono, and a Copy button
+ * that writes THAT string through the page's one clipboard seam. Nothing here runs james.
+ * A template whose fields are missing says why in its note and cannot be copied.
+ */
+function CommandPanel({ commands, onCopy, copied, copyOk }) {
+  return h("div", { "data-testid": "command-panel" },
+    h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } }, "Commands"),
+    h("div", { style: { ...mutedText, marginBottom: 4 } },
+      "Plan steps only: the page copies text, it never runs a james verb."),
+    commands.map((entry) => h("div", {
+      key: entry.key,
+      "data-testid": "command-" + entry.key,
+      "data-verb": entry.verb,
+      "data-copyable": entry.copyable ? "1" : "0",
+      style: { padding: "6px 0", borderTop: "1px solid " + UI.stroke }
+    },
+      h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+        h("span", { style: sectionLabel }, entry.label),
+        h("button", {
+          type: "button",
+          "data-testid": "copy-" + entry.key,
+          "data-copyable": entry.copyable ? "1" : "0",
+          disabled: !entry.copyable,
+          "aria-label": "Copy the " + entry.label + " command",
+          title: entry.copyable ? "Copies this text; nothing runs." : entry.note,
+          onClick: entry.copyable ? () => onCopy(entry) : undefined,
+          style: {
+            marginLeft: "auto", borderRadius: 4, border: "1px solid " + UI.stroke,
+            background: UI.chip, padding: "1px 8px", fontSize: 10.5,
+            color: entry.copyable ? UI.text : UI.quaternary,
+            cursor: entry.copyable ? "pointer" : "not-allowed"
+          }
+        }, copied === entry.key ? (copyOk ? "Copied" : "Copy failed") : "Copy")),
+      h("div", {
+        "data-testid": "command-text-" + entry.key,
+        style: { ...mono, fontSize: 11, color: UI.text, marginTop: 3, wordBreak: "break-all" }
+      }, entry.command),
+      entry.note
+        ? h("div", { "data-testid": "command-note-" + entry.key, style: { ...mutedText, marginTop: 2 } },
+          entry.note)
+        : null,
+      entry.apply
+        ? h("div", { "data-testid": "command-apply-" + entry.key, style: { ...mutedText, marginTop: 2 } },
+          entry.apply)
+        : null))
+  )
+}
+
+/**
  * The card dialog: one `GET /card/{id}` and nothing else. The left column carries the
  * card's own text (declared, observed, change log, findings, body); the right rail carries
- * the facts. Every string comes from `dialogModel`, so the dialog cannot invent one.
+ * the facts. Every card string comes from `dialogModel` and every command text from
+ * `commandModel`, so the dialog cannot invent either.
  */
 function CardDialog({ ctx, id, onClose }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
+  // Which copy control was last used, and whether its write went through. It is stamped
+  // with the card id, so opening another card cannot inherit a stale "Copied" label. No
+  // command is ever executed: `copyText` is the only effect the dialog's commands can have.
+  const [copyState, setCopyState] = useState({ id: "", key: "", ok: false })
 
   // One GET per (ctx, id). `alive` is false once this run is over, so a late answer for a
   // previous id — or one that lands after unmount — cannot touch the dialog.
@@ -870,6 +1048,12 @@ function CardDialog({ ctx, id, onClose }) {
   const findings = dialogModel.findingRows(detail && detail.findings)
   const tone = core.stateColor(title.state)
   const cost = core.dayCost(title.cost)
+  const commands = commandModel.templates(detail)
+  const copied = copyState.id === id ? copyState.key : ""
+  const copy = (entry) => {
+    if (!entry.copyable) return
+    setCopyState({ id, key: entry.key, ok: copyText(entry.command) })
+  }
 
   return h("div", {
     "data-testid": "dialog-backdrop",
@@ -1020,6 +1204,14 @@ function CardDialog({ ctx, id, onClose }) {
               "data-testid": "dialog-watch",
               style: { fontSize: 12, color: UI.text }
             }, dialogModel.watchText(card)),
+
+            h(CommandPanel, {
+              key: "commands",
+              commands,
+              onCopy: copy,
+              copied,
+              copyOk: copyState.ok
+            }),
 
             h("div", { key: "log-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Change log"),
             h("div", { key: "log", "data-testid": "change-log" },

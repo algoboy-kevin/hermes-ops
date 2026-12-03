@@ -22,7 +22,7 @@ test:
 		--python 3.12 python -m pytest tests -q; fi
 
 test-ui:
-	node --test tests/ui/core.test.mjs && node --test tests/ui/dialog.test.mjs && node tests/ui/esm-render.mjs
+	node --test tests/ui/core.test.mjs && node --test tests/ui/dialog.test.mjs && node --test tests/ui/commands.test.mjs && node tests/ui/esm-render.mjs
 
 doctor:
 	hermes plugins doctor $(REPO)
