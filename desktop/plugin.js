@@ -3,8 +3,8 @@
  *
  * One page for the cloud machines you keep: the header band with the title and the plugin
  * + james versions, one Cards row with the refresh icon, the status chips james counts, an
- * adapter funnel, a grid of card tiles, and the status facts james reports — cost per day,
- * stale and mismatched card paths, findings, derived findings and the next action.
+ * adapter funnel, a grid of card tiles, and the version footer. The page is card-only: the
+ * findings, derived findings, change log and watch live in the card detail a tile opens.
  *
  * Everything comes from the read-only backend at /api/plugins/ops
  * (dashboard/plugin_api.py), which answers with `james --json` envelopes verbatim:
@@ -19,7 +19,7 @@
  *   [ Cards 2                                             <refresh> ]
  *   [ All · 2 | Running · 1 | Stopped · 1 ]                   [funnel]
  *   [ tile ][ tile ] ...
- *   [ Next ][ Cost per day ][ Stale ][ Mismatches ][ Findings ][ Derived findings ]
+ *   [ ops v1.0.0 · james v1.2.0 (schema 1) ]
  *
  * The `core` section below is the pure half: no React, no SDK, no fetch, no DOM and no
  * clock (every `now` is a parameter). tests/ui/core.test.mjs cuts it out and pins it;
@@ -313,10 +313,10 @@ function present(value) {
   return value !== null && value !== undefined && value !== ""
 }
 
-//: the Declared fields of §2.2, in the schema's order, with the label the rail shows
+//: the Declared fields of §2.2, in the schema's order, with the label the rail shows.
+//: `Notes` is not one of them: the dialog prints it once, under the title.
 const DECLARED_FIELDS = [
   ["Purpose", "Purpose"],
-  ["Notes", "Notes"],
   ["Keep", "Keep"],
   ["KeyPointer", "Key pointer"],
   ["LoginUser", "Login user"],
@@ -335,6 +335,13 @@ function declaredRows(card) {
   return DECLARED_FIELDS
     .filter((entry) => present(declared[entry[0]]))
     .map((entry) => ({ key: entry[0], label: entry[1], value: String(declared[entry[0]]) }))
+}
+
+/** `Declared.Notes`, printed exactly once (under the dialog's title): as sent, and nothing
+ *  at all when james sent none — the dialog never invents a description. */
+function notesText(card) {
+  const declared = (card && card.Declared) || {}
+  return present(declared.Notes) ? String(declared.Notes) : ""
 }
 
 //: the Observed fields of §2.2 — every one renders, with the dash when james sent ""
@@ -418,6 +425,7 @@ export const dialogModel = {
   present,
   DECLARED_FIELDS,
   declaredRows,
+  notesText,
   OBSERVED_FIELDS,
   observedRows,
   changeRows,
@@ -430,41 +438,81 @@ export const dialogModel = {
 // ===== end dialog model =====
 
 // ===== command model (pure, exported for tests) =====
-/* The copy-command contract (§5 of the OPS-37 architecture): exact `james` text built from
- * named fields of `show.card`. The page copies these strings and nothing else — it never
- * runs one, never calls james, and never holds a plan id. Billed verbs carry the PLAN step
- * only; the apply step is prose.
+/* The action-command contract (OPS-46): the page holds no literal placeholder. The owner
+ * types the words a verb needs into the action dialog, and `build(show, key, input)` turns
+ * them into the exact `james` text, says whether the entry is complete, and quotes free text
+ * so the copied line survives a shell paste. The page still only copies: it never runs a
+ * james verb, never holds a plan id and never approves anything.
  *
- * `region`, `account` and the tunnel's local/remote mapping are not card fields, so they
- * are named as [not in backend] in a note and never invented into a command.
+ * Billed verbs carry the PLAN step only; the apply step stays prose. `region`, `account` and
+ * the tunnel's local/remote mapping are transient inputs for one command — not card facts —
+ * and the notes say exactly that instead of naming them `[not in backend]`.
  *
  * This section reads `dialogModel` (defined directly above) for the one empty mark and the
- * one "present" test, so both pure halves agree; tests/ui/commands.test.mjs cuts both
- * sections out together and pins this output.
+ * one "present" test; tests/ui/commands.test.mjs cuts both sections out together.
  */
 
-const NOT_IN_BACKEND = "[not in backend]"
+//: What the panel says about james' operation state. Honest, and nothing more: no polling.
+const STATE_NOTE = "james v1.2.0 does not report active operations; this panel prepares" +
+  " commands only."
 
-//: What every billed verb says about scope: the owner adds it, the card does not know it.
-const SCOPE_NOTE = "region and account are " + NOT_IN_BACKEND +
-  " \u2014 add --region/--account yourself when you run this in the CLI"
+//: What every billed verb says about its two transient scope fields.
+const SCOPE_NOTE = "region and account are transient inputs for this command only \u2014" +
+  " they are not card facts and are not saved to the card"
 
-//: The tunnel's one honest note: the ports are the owner's, not the card's.
-const TUNNEL_NOTE = "the --local/--remote mapping is " + NOT_IN_BACKEND +
-  " \u2014 supply your own bind and host ports"
+//: The tunnel's one honest note: the mapping is the owner's, for this command only.
+const TUNNEL_NOTE = "the --local/--remote mapping is owner-supplied for this command" +
+  " only; it is not a card fact"
 
 //: The apply step is prose on purpose: no copyable string carries `--yes` or a plan id.
 const APPLY_PROSE = "The copy above is the plan step only. Review the plan james prints," +
   " then apply it in a terminal yourself: james v1.2.0 does not return the plan id to" +
   " this page, so the page cannot run or approve anything."
 
-const OWNER_TEXT = "\"<owner text>\""
-const OWNER_REASON = "\"<owner reason>\""
-const LOCAL_PLACEHOLDER = "<BIND:PORT:HOST:PORT>"
+//: The five actions, in the order the panel shows them.
+const COMMAND_KEYS = ["start", "stop", "destroy", "ssh", "tunnel"]
+const COMMAND_LABELS = { start: "Start", stop: "Stop", destroy: "Destroy", ssh: "SSH", tunnel: "Tunnel" }
+const VERB_PREFIX = {
+  start: "james start ",
+  stop: "james stop ",
+  destroy: "james destroy ",
+  ssh: "james ssh ",
+  tunnel: "james tunnel "
+}
+
+//: Every input an action can carry. Absent, null and non-strings all read as "".
+const INPUT_FIELDS = ["how", "reason", "region", "account", "user", "port", "key", "local", "remote"]
+
+const MISSING_ADDRESS = "Observed.Address is empty \u2014 nothing to prepare."
+
+/** The input object, normalised to strings so a missing field can never print `undefined`. */
+function actionInput(input) {
+  const source = input && typeof input === "object" ? input : {}
+  const out = {}
+  for (const field of INPUT_FIELDS) {
+    out[field] = source[field] === undefined || source[field] === null ? "" : String(source[field])
+  }
+  return out
+}
+
+/** Quote owner-supplied free text for a shell paste: backslash, double quote, `$`, backtick. */
+function quoteValue(value) {
+  const text = String(value === undefined || value === null ? "" : value)
+  return '"' + text
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, "\\$")
+    .replace(/`/g, "\\`") + '"'
+}
 
 /** `--flag value` only when the field carries a value; an empty field omits the whole flag. */
 function commandFlag(name, value) {
   return dialogModel.present(value) ? " " + name + " " + String(value) : ""
+}
+
+/** `--flag "value"` for owner-supplied text that may contain spaces or shell characters. */
+function quotedFlag(name, value) {
+  return dialogModel.present(value) ? " " + name + " " + quoteValue(value) : ""
 }
 
 /** `--port n` only for a real port: james stores 0 for "not declared", so 0 omits the flag. */
@@ -474,81 +522,111 @@ function portFlag(value) {
   return " --port " + String(value)
 }
 
-/** The five templates, in order: start, stop, destroy, ssh, tunnel. Each entry carries the
- *  exact text, the note the page must show, and whether that text may be copied. */
-function commandTemplates(show) {
+/** One `--region <token>` per non-empty comma-separated token, in the owner's order. */
+function regionFlags(region) {
+  return String(region === undefined || region === null ? "" : region)
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0)
+    .map((token) => " --region " + quoteValue(token))
+    .join("")
+}
+
+/** `james ssh <address> [--user u] [--port n] [--key k] --print` — the access flags in order. */
+function accessFlags(input) {
+  return quotedFlag("--user", input.user) + portFlag(input.port) + quotedFlag("--key", input.key)
+}
+
+/**
+ * Build one action entry from the card and the owner's inputs.
+ * `complete` is the single gate the Copy button obeys; `missing` names what is still needed.
+ * The command never carries a `<...>` placeholder: an unfilled value is an empty quoted
+ * string (or an omitted flag) and `complete` is false.
+ */
+function build(show, key, input) {
   const card = (show && show.card) || {}
-  const declared = card.Declared || {}
   const observed = card.Observed || {}
+  const values = actionInput(input)
   const id = dialogModel.shown(card.ID)
   const address = dialogModel.shown(observed.Address)
   const hasAddress = dialogModel.present(observed.Address)
   const hasID = dialogModel.present(card.ID)
-  const missingAddress = hasAddress ? "" : "Observed.Address is empty \u2014 nothing to copy."
-  const access = commandFlag("--user", declared.LoginUser) +
-    portFlag(declared.Port) + commandFlag("--key", declared.KeyPointer)
+  const how = values.how.trim()
+  const reason = values.reason.trim()
+  const local = values.local.trim()
+  const verb = key
+  const label = COMMAND_LABELS[key] || key
+  const missing = []
 
-  return [
-    {
-      key: "start",
-      label: "Start",
-      verb: "start",
-      command: "james start " + id + " --how " + OWNER_TEXT,
+  if (key === "start" || key === "stop" || key === "destroy") {
+    if (!hasID) missing.push("this card has no ID.")
+    if (key === "start" && !how) missing.push("How is required.")
+    if (key !== "start" && !reason) missing.push("Reason is required.")
+    const flag = key === "start" ? " --how " + quoteValue(values.how) : " --reason " + quoteValue(values.reason)
+    const command = VERB_PREFIX[key] + id + flag + regionFlags(values.region) +
+      quotedFlag("--account", values.account)
+    return {
+      key, label, verb, command,
       note: SCOPE_NOTE,
       apply: APPLY_PROSE,
-      copyable: hasID
-    },
-    {
-      key: "stop",
-      label: "Stop",
-      verb: "stop",
-      command: "james stop " + id + " --reason " + OWNER_REASON,
-      note: SCOPE_NOTE,
-      apply: APPLY_PROSE,
-      copyable: hasID
-    },
-    {
-      key: "destroy",
-      label: "Destroy",
-      verb: "destroy",
-      command: "james destroy " + id + " --reason " + OWNER_REASON,
-      note: SCOPE_NOTE,
-      apply: APPLY_PROSE,
-      copyable: hasID
-    },
-    {
-      key: "ssh",
-      label: "SSH",
-      verb: "ssh",
-      command: "james ssh " + address + access + " --print",
-      note: hasAddress
-        ? "--print prints the connection instead of opening one."
-        : missingAddress,
-      apply: "",
-      copyable: hasAddress
-    },
-    {
-      key: "tunnel",
-      label: "Tunnel",
-      verb: "tunnel",
-      command: "james tunnel " + address + " --local " + LOCAL_PLACEHOLDER + access + " --print",
-      note: hasAddress ? TUNNEL_NOTE : TUNNEL_NOTE + ". " + missingAddress,
-      apply: "",
-      copyable: hasAddress
+      complete: missing.length === 0,
+      copyable: missing.length === 0,
+      missing
     }
-  ]
+  }
+
+  if (key === "ssh") {
+    if (!hasAddress) missing.push(MISSING_ADDRESS)
+    const command = VERB_PREFIX[key] + address + accessFlags(values) + " --print"
+    return {
+      key, label, verb, command,
+      note: hasAddress ? "--print prints the connection instead of opening one." : MISSING_ADDRESS,
+      apply: "",
+      complete: missing.length === 0,
+      copyable: missing.length === 0,
+      missing
+    }
+  }
+
+  // tunnel: an address and a local mapping are required; remote is optional.
+  if (!hasAddress) missing.push(MISSING_ADDRESS)
+  if (!local) missing.push("Local is required ([BIND:]PORT:HOST:PORT).")
+  const mapping = local ? " --local " + quoteValue(local) : " --local " + quoteValue("")
+  const command = VERB_PREFIX[key] + address + mapping + quotedFlag("--remote", values.remote) +
+    accessFlags(values) + " --print"
+  return {
+    key, label, verb, command,
+    note: hasAddress ? TUNNEL_NOTE : TUNNEL_NOTE + ". " + MISSING_ADDRESS,
+    apply: "",
+    complete: missing.length === 0,
+    copyable: missing.length === 0,
+    missing
+  }
+}
+
+/** The five actions, in order. `inputByKey` lets the UI hold one input object per action. */
+function commandTemplates(show, inputByKey) {
+  const byKey = inputByKey && typeof inputByKey === "object" ? inputByKey : {}
+  return COMMAND_KEYS.map((key) => build(show, key, byKey[key]))
 }
 
 export const commandModel = {
-  NOT_IN_BACKEND,
+  STATE_NOTE,
   SCOPE_NOTE,
   TUNNEL_NOTE,
   APPLY_PROSE,
-  OWNER_TEXT,
-  OWNER_REASON,
-  LOCAL_PLACEHOLDER,
+  MISSING_ADDRESS,
+  COMMAND_KEYS,
+  VERB_PREFIX,
+  INPUT_FIELDS,
+  actionInput,
+  quoteValue,
   commandFlag,
+  quotedFlag,
   portFlag,
+  regionFlags,
+  accessFlags,
+  build,
   templates: commandTemplates
 }
 // ===== end command model =====
@@ -832,191 +910,247 @@ function Tile({ card, onSelect }) {
 }
 
 /**
- * james' cost rows: `status.costs[].card` is a card PATH, printed verbatim and never joined
- * to a tile. `per_day` is the string james sent (`?` stays `?`); a row's finding is its own
- * code, printed beside it.
+ * The five action rows: a label, the one honest note, and a Configure button that opens the
+ * action dialog. No command text and no Copy button live here: a command exists only once
+ * the owner has supplied its inputs (OPS-46). The one state line at the bottom says what
+ * james does not report — the panel does not pretend to watch an operation.
  */
-function CostStrip({ costs }) {
-  const rows = core.asRows(costs)
-  return h("div", { "data-testid": "cost-strip", style: { display: "flex", flexDirection: "column", gap: 2 } },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Cost per day"),
-    rows.length
-      ? rows.map((row, index) => h("div", {
-        key: text(row && row.card) + ":" + index,
-        "data-testid": "cost-row",
-        "data-card": text(row && row.card),
-        style: {
-          display: "flex", alignItems: "center", gap: 8, padding: "3px 0",
-          borderTop: "1px solid " + UI.stroke
-        }
-      },
-        h("span", {
-          "data-testid": "cost-card",
-          style: { ...mono, fontSize: 11, flex: 1, minWidth: 0, wordBreak: "break-word", color: UI.text }
-        }, text(row && row.card)),
-        h("span", {
-          "data-testid": "cost-value",
-          style: { ...mono, fontSize: 11.5, fontVariantNumeric: "tabular-nums", color: UI.text }
-        }, core.dayCost(row && row.per_day) || "\u2014"),
-        row && row.finding && row.finding.code
-          ? h("span", {
-            "data-testid": "cost-finding",
-            title: text(row.finding.message),
-            style: { fontSize: 10.5, color: "#d29922", whiteSpace: "nowrap" }
-          }, text(row.finding.code))
-          : null))
-      : h("div", { style: mutedText }, "none"))
-}
-
-/** `status.stale[]` / `status.mismatches[]`: the card paths james named, verbatim, or "none". */
-function PathList({ label, paths, testid }) {
-  const rows = core.asRows(paths)
-  return h("div", { "data-testid": testid, "data-count": rows.length, style: { display: "flex", flexDirection: "column", gap: 2 } },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, label),
-    rows.length
-      ? rows.map((path, index) => h("div", {
-        key: text(path) + ":" + index,
-        "data-testid": testid + "-row",
-        style: { ...mono, fontSize: 11, padding: "3px 0", borderTop: "1px solid " + UI.stroke, color: UI.text }
-      }, text(path)))
-      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
-}
-
-/**
- * `findings[]` from /status, /card/{id} or /check: every named field printed as james sent
- * it. `valueLabel` is set for the derived rows, whose value is honestly UNKNOWN — the row
- * itself is not in the backend.
- */
-function FindingList({ label, findings, testid, valueLabel }) {
-  const rows = dialogModel.findingRows(findings)
-  return h("div", { "data-testid": testid, "data-count": rows.length },
-    h("div", { style: { ...sectionLabel, margin: "0 0 2px" } }, label),
-    rows.length
-      ? rows.map((row, index) => h("div", {
-        key: row.code + ":" + index,
-        "data-testid": testid + "-row",
-        "data-code": row.code,
-        style: {
-          display: "flex", flexDirection: "column", gap: 2, padding: "5px 0",
-          borderTop: "1px solid " + UI.stroke
-        }
-      },
-        h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
-          h("span", { style: { ...mono, fontSize: 11, fontWeight: 600, color: UI.text } },
-            row.code || "finding"),
-          row.severity
-            ? h("span", {
-              style: { borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10, color: UI.tertiary }
-            }, row.severity)
-            : null,
-          valueLabel
-            ? h("span", {
-              "data-testid": testid + "-value",
-              title: row.field ? "field: " + row.field : "",
-              style: { ...mono, fontSize: 10.5, color: "#d29922" }
-            }, valueLabel)
-            : null,
-          row.field
-            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.field)
-            : null,
-          row.card
-            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.card)
-            : null),
-        row.message
-          ? h("div", { "data-testid": testid + "-message", style: { fontSize: 11.5, color: UI.text } }, row.message)
-          : null,
-        row.fix
-          ? h("div", { "data-testid": testid + "-fix", style: mutedText }, "fix: " + row.fix)
-          : null))
-      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
-}
-
-/** `status.next.{code,reason,files[],steps[]}` verbatim: the page does not choose work. */
-function NextAction({ next }) {
-  const payload = next || {}
-  const files = core.asRows(payload.files)
-  const steps = core.asRows(payload.steps)
-  return h("div", { "data-testid": "next-action", "data-code": dialogModel.text(payload.code) },
-    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Next"),
-    h("div", { "data-testid": "next-code", style: { ...mono, fontSize: 11.5, fontWeight: 600, color: UI.text } },
-      dialogModel.text(payload.code) || "none"),
-    payload.reason
-      ? h("div", { "data-testid": "next-reason", style: { fontSize: 11.5, color: UI.text, marginTop: 2 } },
-        dialogModel.text(payload.reason))
-      : null,
-    files.length
-      ? h("div", { "data-testid": "next-files", style: { ...mono, fontSize: 10.5, color: UI.quaternary, marginTop: 2 } },
-        files.join(", "))
-      : null,
-    steps.length
-      ? h("ol", { "data-testid": "next-steps", style: { margin: "4px 0 0", paddingLeft: 16, fontSize: 11.5, color: UI.text } },
-        steps.map((step, index) => h("li", { key: index }, dialogModel.text(step))))
-      : null)
-}
-
-/**
- * The five copy controls: one row per template, the exact text in mono, and a Copy button
- * that writes THAT string through the page's one clipboard seam. Nothing here runs james.
- * A template whose fields are missing says why in its note and cannot be copied.
- */
-function CommandPanel({ commands, onCopy, copied, copyOk }) {
+function CommandPanel({ commands, onConfigure }) {
   return h("div", { "data-testid": "command-panel" },
     h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } }, "Commands"),
     h("div", { style: { ...mutedText, marginBottom: 4 } },
-      "Plan steps only: the page copies text, it never runs a james verb."),
+      "Plan steps only: the page prepares text, it never runs a james verb."),
     commands.map((entry) => h("div", {
       key: entry.key,
       "data-testid": "command-" + entry.key,
       "data-verb": entry.verb,
-      "data-copyable": entry.copyable ? "1" : "0",
-      style: { padding: "6px 0", borderTop: "1px solid " + UI.stroke }
+      style: {
+        display: "flex", alignItems: "center", gap: 8, padding: "6px 0",
+        borderTop: "1px solid " + UI.stroke
+      }
     },
-      h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+      h("div", { style: { display: "flex", flexDirection: "column", gap: 1, minWidth: 0 } },
         h("span", { style: sectionLabel }, entry.label),
+        entry.note
+          ? h("span", { "data-testid": "command-note-" + entry.key, style: mutedText }, entry.note)
+          : null),
+      h("button", {
+        type: "button",
+        "data-testid": "configure-" + entry.key,
+        "aria-label": "Configure the " + entry.label + " command",
+        onClick: () => onConfigure(entry.key),
+        style: {
+          marginLeft: "auto", flexShrink: 0, borderRadius: 4, border: "1px solid " + UI.stroke,
+          background: UI.chip, padding: "2px 9px", fontSize: 10.5, color: UI.text, cursor: "pointer"
+        }
+      }, "Configure"))),
+    h("div", {
+      "data-testid": "command-state-note",
+      style: { ...mutedText, marginTop: 10 }
+    }, commandModel.STATE_NOTE)
+  )
+}
+
+/** A labelled action field: one text input, or a textarea for How/Reason. */
+function ActionField({ label, testid, value, onChange, placeholder, readOnly, required, multiline }) {
+  const shared = {
+    "data-testid": testid,
+    value,
+    readOnly: Boolean(readOnly),
+    placeholder: placeholder || "",
+    "aria-label": label,
+    onChange: readOnly ? undefined : (event) => onChange(event && event.target ? event.target.value : ""),
+    style: {
+      width: "100%", boxSizing: "border-box", borderRadius: 4, border: "1px solid " + UI.stroke,
+      background: "transparent", color: UI.text, fontSize: 12, padding: "4px 6px",
+      ...(multiline ? { minHeight: 52, resize: "vertical", fontFamily: "inherit" } : {}),
+      ...(readOnly ? { ...mono, color: UI.tertiary } : {})
+    }
+  }
+  return h("label", { style: { display: "flex", flexDirection: "column", gap: 2 } },
+    h("span", { style: { ...sectionLabel, marginBottom: 1 } },
+      label + (required ? " \u00b7 required" : "")),
+    multiline ? h("textarea", shared) : h("input", { ...shared, type: "text" }))
+}
+
+/** What an SSH/Tunnel dialog starts with: the card's declared access, or empty fields. */
+function actionPrefill(card, key) {
+  if (key !== "ssh" && key !== "tunnel") return {}
+  const declared = (card && card.Declared) || {}
+  const port = Number(declared.Port)
+  return {
+    user: dialogModel.present(declared.LoginUser) ? String(declared.LoginUser) : "",
+    port: Number.isFinite(port) && port > 0 ? String(declared.Port) : "",
+    key: dialogModel.present(declared.KeyPointer) ? String(declared.KeyPointer) : ""
+  }
+}
+
+/**
+ * The action sub-modal: collects the inputs one verb needs, previews the exact command and
+ * copies it only when it is complete. It holds its own copied state, writes the clipboard
+ * through the page's one `copyText` seam, and runs nothing. The card dialog owns Escape, so
+ * this dialog registers no listener of its own.
+ */
+function ActionDialog({ show, actionKey, onClose }) {
+  const card = (show && show.card) || {}
+  const observed = card.Observed || {}
+  const [input, setInput] = useState(() => actionPrefill(card, actionKey))
+  const [copyState, setCopyState] = useState({ done: false, ok: false })
+  const entry = commandModel.build(show, actionKey, input)
+  const edit = (field) => (value) => setInput((previous) => ({ ...previous, [field]: value }))
+  const copy = () => {
+    if (!entry.complete) return
+    setCopyState({ done: true, ok: copyText(entry.command) })
+  }
+  const copyLabel = copyState.done ? (copyState.ok ? "Copied" : "Copy failed") : "Copy"
+  const isBilled = actionKey === "start" || actionKey === "stop" || actionKey === "destroy"
+  const isAccess = actionKey === "ssh" || actionKey === "tunnel"
+
+  return h("div", {
+    "data-testid": "action-backdrop",
+    onClick: (event) => { if (event.target === event.currentTarget) onClose() },
+    style: {
+      position: "fixed", inset: 0, zIndex: 70, background: "rgba(0, 0, 0, 0.35)",
+      display: "grid", placeItems: "center", padding: 16
+    }
+  },
+  h("div", {
+    "data-testid": "action-dialog",
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-label": entry.label + " command for " + dialogModel.shown(card.ID),
+    style: {
+      width: "min(560px, 92vw)", maxHeight: "min(640px, 88vh)", display: "flex",
+      flexDirection: "column", background: "var(--ui-bg-elevated)",
+      border: "1px solid " + UI.stroke, borderRadius: 10,
+      boxShadow: "0 20px 50px rgba(0, 0, 0, 0.4)", overflow: "hidden"
+    }
+  },
+    h("div", {
+      style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid " + UI.stroke }
+    },
+      h("span", { "data-testid": "action-label", style: { fontSize: 13, fontWeight: 650, color: UI.text } }, entry.label),
+      h("span", { "data-testid": "action-card-id", style: { ...mono, fontSize: 10.5, color: UI.quaternary } },
+        dialogModel.shown(card.ID)),
+      h("button", {
+        type: "button",
+        "data-testid": "action-close",
+        "aria-label": "close action",
+        onClick: onClose,
+        style: {
+          marginLeft: "auto", display: "grid", placeItems: "center", width: 24, height: 24,
+          borderRadius: 4, border: 0, background: "transparent", color: UI.tertiary, cursor: "pointer"
+        }
+      }, h(Codicon, { name: "close", size: "0.85rem" }))),
+
+    h("div", {
+      "data-testid": "action-body",
+      style: { overflow: "auto", padding: "12px 14px 16px", display: "flex", flexDirection: "column", gap: 10 }
+    },
+      actionKey === "start"
+        ? h(ActionField, { key: "how", label: "How", testid: "action-how", value: input.how || "",
+          onChange: edit("how"), placeholder: "what should this machine do?", required: true, multiline: true })
+        : null,
+      (actionKey === "stop" || actionKey === "destroy")
+        ? h(ActionField, { key: "reason", label: "Reason", testid: "action-reason", value: input.reason || "",
+          onChange: edit("reason"), placeholder: "why is this allowed?", required: true, multiline: true })
+        : null,
+
+      isBilled
+        ? h("div", { style: { display: "flex", gap: 8 } },
+          h(ActionField, { key: "region", label: "Region", testid: "action-region", value: input.region || "",
+            onChange: edit("region"), placeholder: "us-east-1, eu-west-1" }),
+          h(ActionField, { key: "account", label: "Account", testid: "action-account", value: input.account || "",
+            onChange: edit("account"), placeholder: "optional" }))
+        : null,
+
+      isAccess
+        ? h(ActionField, { key: "address", label: "Address", testid: "action-address", readOnly: true,
+          value: dialogModel.shown(observed.Address) })
+        : null,
+      isAccess
+        ? h("div", { style: { display: "flex", gap: 8 } },
+          h(ActionField, { key: "user", label: "User", testid: "action-user", value: input.user || "",
+            onChange: edit("user"), placeholder: "optional" }),
+          h(ActionField, { key: "port", label: "Port", testid: "action-port", value: input.port || "",
+            onChange: edit("port"), placeholder: "22" }))
+        : null,
+      isAccess
+        ? h(ActionField, { key: "key", label: "Key", testid: "action-key", value: input.key || "",
+          onChange: edit("key"), placeholder: "optional" })
+        : null,
+
+      actionKey === "tunnel"
+        ? h(ActionField, { key: "local", label: "Local mapping", testid: "action-local", value: input.local || "",
+          onChange: edit("local"), placeholder: "[BIND:]PORT:HOST:PORT", required: true })
+        : null,
+      actionKey === "tunnel"
+        ? h(ActionField, { key: "remote", label: "Remote", testid: "action-remote", value: input.remote || "",
+          onChange: edit("remote"), placeholder: "HOST:PORT (optional)" })
+        : null,
+
+      h("div", { style: { display: "flex", flexDirection: "column", gap: 3 } },
+        h("span", { style: sectionLabel }, "Command"),
+        h("div", {
+          "data-testid": "action-preview",
+          style: {
+            ...mono, fontSize: 11.5, color: UI.text, background: UI.chip,
+            border: "1px solid " + UI.stroke, borderRadius: 4, padding: "6px 8px",
+            wordBreak: "break-all", whiteSpace: "pre-wrap"
+          }
+        }, entry.command)),
+
+      entry.complete
+        ? null
+        : h("div", { "data-testid": "action-missing", style: mutedText }, entry.missing.join(" ")),
+      h("div", { "data-testid": "action-note", style: mutedText }, entry.note),
+      entry.apply
+        ? h("div", { "data-testid": "action-apply", style: mutedText }, entry.apply)
+        : null,
+
+      h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 2 } },
         h("button", {
           type: "button",
-          "data-testid": "copy-" + entry.key,
-          "data-copyable": entry.copyable ? "1" : "0",
-          disabled: !entry.copyable,
-          "aria-label": "Copy the " + entry.label + " command",
-          title: entry.copyable ? "Copies this text; nothing runs." : entry.note,
-          onClick: entry.copyable ? () => onCopy(entry) : undefined,
+          "data-testid": "action-cancel",
+          onClick: onClose,
           style: {
-            marginLeft: "auto", borderRadius: 4, border: "1px solid " + UI.stroke,
-            background: UI.chip, padding: "1px 8px", fontSize: 10.5,
-            color: entry.copyable ? UI.text : UI.quaternary,
-            cursor: entry.copyable ? "pointer" : "not-allowed"
+            borderRadius: 4, border: "1px solid " + UI.stroke, background: "transparent",
+            padding: "3px 10px", fontSize: 11, color: UI.text, cursor: "pointer"
           }
-        }, copied === entry.key ? (copyOk ? "Copied" : "Copy failed") : "Copy")),
-      h("div", {
-        "data-testid": "command-text-" + entry.key,
-        style: { ...mono, fontSize: 11, color: UI.text, marginTop: 3, wordBreak: "break-all" }
-      }, entry.command),
-      entry.note
-        ? h("div", { "data-testid": "command-note-" + entry.key, style: { ...mutedText, marginTop: 2 } },
-          entry.note)
-        : null,
-      entry.apply
-        ? h("div", { "data-testid": "command-apply-" + entry.key, style: { ...mutedText, marginTop: 2 } },
-          entry.apply)
-        : null))
+        }, "Cancel"),
+        h("button", {
+          type: "button",
+          "data-testid": "action-copy",
+          disabled: !entry.complete,
+          "aria-label": "Copy the " + entry.label + " command",
+          title: entry.complete ? "Copies this text; nothing runs." : entry.missing.join(" "),
+          onClick: entry.complete ? copy : undefined,
+          style: {
+            borderRadius: 4, border: "1px solid " + UI.stroke, background: UI.chip,
+            padding: "3px 10px", fontSize: 11,
+            color: entry.complete ? UI.text : UI.quaternary,
+            cursor: entry.complete ? "pointer" : "not-allowed"
+          }
+        }, copyLabel))))
   )
 }
 
 /**
- * The card dialog: one `GET /card/{id}` and nothing else. The left column carries the
- * card's own text (declared, observed, change log, findings, body); the right rail carries
- * the facts. Every card string comes from `dialogModel` and every command text from
- * `commandModel`, so the dialog cannot invent either.
+ * The card dialog: one `GET /card/{id}` and nothing else. `dialog-body` is a flex row of two
+ * panes: `dialog-main` on the left carries the card's own text (title, the description once,
+ * Activity from the ChangeLog, the read-only Comments state, the body), and `dialog-meta` on
+ * the right carries identity, Declared, Observed, Watch, findings and the command panel. Each
+ * pane scrolls on its own. Every card string comes from `dialogModel` and every command text
+ * from `commandModel`, so the dialog cannot invent either.
  */
 function CardDialog({ ctx, id, onClose }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
-  // Which copy control was last used, and whether its write went through. It is stamped
-  // with the card id, so opening another card cannot inherit a stale "Copied" label. No
-  // command is ever executed: `copyText` is the only effect the dialog's commands can have.
-  const [copyState, setCopyState] = useState({ id: "", key: "", ok: false })
+  // Which action's sub-modal is open, if any. The card dialog owns this one piece of state
+  // so Escape can close the action dialog without closing the card. No command is ever
+  // executed: `copyText` in the action dialog is the only effect a command can have.
+  const [actionKey, setActionKey] = useState("")
 
   // One GET per (ctx, id). `alive` is false once this run is over, so a late answer for a
   // previous id — or one that lands after unmount — cannot touch the dialog.
@@ -1032,28 +1166,29 @@ function CardDialog({ ctx, id, onClose }) {
     return () => { alive = false }
   }, [ctx, id])
 
-  // Escape closes it; the listener leaves with the component.
+  // Escape closes the action dialog first; only a second Escape closes the card. One
+  // listener, so the card cannot close on the same keypress that closed the action dialog.
   useEffect(() => {
     if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
-    const onKey = (event) => { if (dialogModel.isCloseKey(event.key)) onClose() }
+    const onKey = (event) => {
+      if (!dialogModel.isCloseKey(event.key)) return
+      if (actionKey) { setActionKey(""); return }
+      onClose()
+    }
     window.addEventListener("keydown", onKey)
     return () => { window.removeEventListener("keydown", onKey) }
-  }, [onClose])
+  }, [onClose, actionKey])
 
   const card = detail && detail.card ? detail.card : null
   const title = dialogModel.detailTitle(detail)
   const declared = dialogModel.declaredRows(card)
+  const notes = dialogModel.notesText(card)
   const observed = dialogModel.observedRows(card)
   const changes = dialogModel.changeRows(card)
   const findings = dialogModel.findingRows(detail && detail.findings)
   const tone = core.stateColor(title.state)
   const cost = core.dayCost(title.cost)
   const commands = commandModel.templates(detail)
-  const copied = copyState.id === id ? copyState.key : ""
-  const copy = (entry) => {
-    if (!entry.copyable) return
-    setCopyState({ id, key: entry.key, ok: copyText(entry.command) })
-  }
 
   return h("div", {
     "data-testid": "dialog-backdrop",
@@ -1103,10 +1238,14 @@ function CardDialog({ ctx, id, onClose }) {
           }
         }, h(Codicon, { name: "close", size: "0.9rem" }))),
 
-      h("div", { style: { display: "flex", minHeight: 0, flex: 1 } },
+      // the two panes: the card's own text on the left, identity/facts/commands on the right
+      h("div", {
+        "data-testid": "dialog-body",
+        style: { display: "flex", flex: 1, minWidth: 0, minHeight: 0 }
+      },
         h("div", {
-          "data-testid": "dialog-body",
-          style: { flex: 1, minWidth: 0, overflow: "auto", padding: "22px 30px 36px" }
+          "data-testid": "dialog-main",
+          style: { flex: 1, minWidth: 0, overflow: "auto", padding: "22px 24px 36px" }
         },
           loading && !detail ? h("div", { "data-testid": "dialog-loading" }, h(Loader, null)) : null,
 
@@ -1159,61 +1298,15 @@ function CardDialog({ ctx, id, onClose }) {
                 }, cost)
                 : null),
 
-            card && card.Declared && card.Declared.Notes
+            notes
               ? h("div", {
                 key: "notes",
                 "data-testid": "dialog-notes",
                 style: { ...mutedText, marginTop: 6, whiteSpace: "pre-wrap" }
-              }, card.Declared.Notes)
+              }, notes)
               : null,
 
-            h("div", { key: "declared-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Declared"),
-            h("div", { key: "declared", "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
-              declared.length
-                ? declared.map((row) => h("div", {
-                  key: row.key,
-                  "data-testid": "declared-row",
-                  "data-key": row.key,
-                  style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
-                },
-                  h("span", { style: sectionLabel }, row.label),
-                  h("span", {
-                    "data-testid": "declared-value",
-                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
-                  }, row.value)))
-                : h("div", { style: mutedText }, "nothing declared")),
-
-            h("div", { key: "observed-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Observed"),
-            h("div", { key: "observed", "data-testid": "observed-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
-              observed.map((row) => h("div", {
-                key: row.key,
-                "data-testid": "observed-row",
-                "data-key": row.key,
-                style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
-              },
-                h("span", { style: sectionLabel }, row.label),
-                h("span", {
-                  "data-testid": "observed-value",
-                  title: row.value === dialogModel.DASH ? undefined : row.value,
-                  style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-word" }
-                }, row.value)))),
-
-            h("div", { key: "watch-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Watch"),
-            h("div", {
-              key: "watch",
-              "data-testid": "dialog-watch",
-              style: { fontSize: 12, color: UI.text }
-            }, dialogModel.watchText(card)),
-
-            h(CommandPanel, {
-              key: "commands",
-              commands,
-              onCopy: copy,
-              copied,
-              copyOk: copyState.ok
-            }),
-
-            h("div", { key: "log-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Change log"),
+            h("div", { key: "activity-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Activity"),
             h("div", { key: "log", "data-testid": "change-log" },
               changes.length
                 ? changes.map((row, index) => h("div", {
@@ -1237,8 +1330,83 @@ function CardDialog({ ctx, id, onClose }) {
                   }, row.at)))
                 : h("div", { style: mutedText }, "no change recorded")),
 
-            h("div", { key: "findings-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Findings"),
-            h("div", { key: "findings" },
+            h("div", { key: "comments-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Comments"),
+            h("div", {
+              key: "comments",
+              "data-testid": "dialog-comments",
+              style: mutedText
+            }, "Comments are not available in james v1.2.0."),
+
+            detail.body
+              ? h("div", { key: "body" },
+                h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } },
+                  detail.section ? "Body \u00b7 " + detail.section : "Body"),
+                h("div", {
+                  "data-testid": "dialog-body-text",
+                  style: { ...mono, fontSize: 11.5, color: UI.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }
+                }, detail.body))
+              : null
+          ] : null),
+
+        detail
+          ? h("aside", {
+            "data-testid": "dialog-meta",
+            "aria-label": "card facts",
+            style: {
+              width: "min(22rem, 40%)", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
+              overflow: "auto", padding: "16px 14px 24px", display: "flex",
+              flexDirection: "column", gap: 12, minHeight: 0
+            }
+          },
+            h("div", { "data-testid": "meta-id" },
+              h("div", { style: sectionLabel }, "Id"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
+                dialogModel.shown(card && card.ID))),
+            h("div", { "data-testid": "meta-adapter" },
+              h("div", { style: sectionLabel }, "Adapter"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
+                dialogModel.shown(card && card.Adapter))),
+
+            h("div", { "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Declared"),
+              declared.length
+                ? declared.map((row) => h("div", {
+                  key: row.key,
+                  "data-testid": "declared-row",
+                  "data-key": row.key,
+                  style: { display: "grid", gridTemplateColumns: "86px minmax(0, 1fr)", gap: 8 }
+                },
+                  h("span", { style: sectionLabel }, row.label),
+                  h("span", {
+                    "data-testid": "declared-value",
+                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                  }, row.value)))
+                : h("div", { style: mutedText }, "nothing declared")),
+
+            h("div", { "data-testid": "observed-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Observed"),
+              observed.map((row) => h("div", {
+                key: row.key,
+                "data-testid": "observed-row",
+                "data-key": row.key,
+                style: { display: "grid", gridTemplateColumns: "86px minmax(0, 1fr)", gap: 8 }
+              },
+                h("span", { style: sectionLabel }, row.label),
+                h("span", {
+                  "data-testid": "observed-value",
+                  title: row.value === dialogModel.DASH ? undefined : row.value,
+                  style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                }, row.value)))),
+
+            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Watch"),
+              h("div", {
+                "data-testid": "dialog-watch",
+                style: { fontSize: 12, color: UI.text }
+              }, dialogModel.watchText(card))),
+
+            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Findings"),
               findings.length
                 ? findings.map((row, index) => h("div", {
                   key: row.code + ":" + index,
@@ -1266,48 +1434,27 @@ function CardDialog({ ctx, id, onClose }) {
                   row.fix ? h("div", { style: mutedText }, "fix: " + row.fix) : null))
                 : h("div", { style: mutedText }, "none")),
 
-            detail.body
-              ? h("div", { key: "body" },
-                h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } },
-                  detail.section ? "Body \u00b7 " + detail.section : "Body"),
-                h("div", {
-                  "data-testid": "dialog-body-text",
-                  style: { ...mono, fontSize: 11.5, color: UI.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }
-                }, detail.body))
-              : null
-          ] : null),
+            h(CommandPanel, {
+              key: "commands",
+              commands,
+              onConfigure: (key) => setActionKey(key)
+            }))
+          : null),
 
-        detail
-          ? h("aside", {
-            "data-testid": "dialog-meta",
-            "aria-label": "card facts",
-            style: {
-              width: "16rem", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
-              overflow: "auto", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 12
-            }
-          },
-            h("div", { "data-testid": "meta-id" },
-              h("div", { style: sectionLabel }, "Id"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
-                dialogModel.shown(card && card.ID))),
-            h("div", { "data-testid": "meta-name" },
-              h("div", { style: sectionLabel }, "Name"),
-              h("div", { style: { fontSize: 12, color: UI.text } }, dialogModel.shown(card && card.Name))),
-            h("div", { "data-testid": "meta-adapter" },
-              h("div", { style: sectionLabel }, "Adapter"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
-                dialogModel.shown(card && card.Adapter))),
-            h("div", { "data-testid": "meta-cost" },
-              h("div", { style: sectionLabel }, "Cost per day"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text, fontVariantNumeric: "tabular-nums" } },
-                cost || dialogModel.DASH)))
-          : null)))
+      actionKey
+        ? h(ActionDialog, {
+          key: "action:" + actionKey,
+          show: detail,
+          actionKey,
+          onClose: () => setActionKey("")
+        })
+        : null))
 }
 
 /**
- * The page's one and only clipboard seam: every copy control calls it, on a click, with the
- * text it shows. Returns whether the copy went through. (OPS-42 adds the copy buttons; the
- * seam is here so the page keeps exactly one clipboard write.)
+ * The page's one and only clipboard seam: the action dialog's Copy button calls it, on a
+ * click, with the text it previews. Returns whether the copy went through. (OPS-46 keeps
+ * the copy control inside the action sub-modal; the seam is still one clipboard write.)
  */
 function copyText(text) {
   try {
@@ -1387,7 +1534,6 @@ function OpsPage({ ctx }) {
   const visible = cards ? core.filterCards(cards, { tab: nav.tab, ...nav.filters }) : []
   const error = status ? null : failure
   const refreshError = status ? failure : null
-  const empty = Boolean(status) && cards !== null && cards.length === 0
 
   const content = () => {
     if (error) {
@@ -1467,26 +1613,6 @@ function OpsPage({ ctx }) {
       h("div", { className: "flex min-h-0 flex-1 gap-3" },
         h("div", { className: "flex-1 min-w-0 overflow-auto" },
           content(),
-          status && !empty
-            ? h("div", {
-              "data-testid": "status-panels",
-              style: {
-                marginTop: 20, display: "grid", gap: 16,
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", alignItems: "start"
-              }
-            },
-              status.next ? h(NextAction, { next: status.next }) : null,
-              h(CostStrip, { costs: status.costs }),
-              h(PathList, { label: "Stale", paths: status.stale, testid: "stale-list" }),
-              h(PathList, { label: "Mismatches", paths: status.mismatches, testid: "mismatch-list" }),
-              h(FindingList, { label: "Findings", findings: status.findings, testid: "status-findings" }),
-              h(FindingList, {
-                label: "Derived findings",
-                findings: status.derived_findings,
-                testid: "derived-findings",
-                valueLabel: "UNKNOWN"
-              }))
-            : null,
           h(VersionFooter, { info })))),
 
     nav.selected

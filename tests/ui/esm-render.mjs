@@ -662,50 +662,30 @@ route = registered.find((contribution) => contribution.area === "routes")
   noRenderErrors("R4")
 }
 
-// ========================================================================= R5 status panels
+// ========================================================================= R5 status table removed
 {
   await open({})
-  const panels = one("status-panels")
-  check(Boolean(panels), "R5: the status panels render")
+  check(one("status-panels") === undefined, "R5: the six-panel status table is gone")
+  for (const id of [
+    "cost-strip", "stale-list", "mismatch-list", "status-findings", "derived-findings", "next-action"
+  ]) {
+    check(one(id) === undefined, "R5: no " + id + " on the page")
+  }
 
-  const costs = within(panels, "cost-row")
-  check(costs.length === STATUS.costs.length, "R5: one cost row per status.costs entry")
-  check(JSON.stringify(costs.map((node) => node.props["data-card"])) ===
-    JSON.stringify(STATUS.costs.map((cost) => cost.card)),
-    "R5: the cost rows print james' card paths verbatim, unjoined")
-  check(text(within(costs[0], "cost-value")[0]).trim() === "1.20/day",
-    "R5: the first cost row is james' per_day (got " + JSON.stringify(text(within(costs[0], "cost-value")[0])) + ")")
-  check(text(within(costs[1], "cost-value")[0]).trim() === "?",
-    "R5: the unpriced row keeps ?")
+  check(one("card-grid") !== undefined, "R5: the card grid still renders")
+  check(tiles().length === 2, "R5: one tile per card (got " + tiles().length + ")")
 
-  const stale = within(panels, "stale-list")
-  check(stale.length === 1, "R5: the stale list renders")
-  check(JSON.stringify(within(stale[0], "stale-list-row").map((node) => text(node).trim())) ===
-    JSON.stringify(STATUS.stale), "R5: the stale rows are status.stale verbatim")
-  // mismatches is null in the payload: "none", never a row
-  check(within(panels, "mismatch-list-none").length === 1, "R5: a null mismatches array reads none")
-  check(within(panels, "mismatch-list-row").length === 0, "R5: a null array draws no row")
+  const tabs = byId("status-tab").map((node) => node.props["data-tab"])
+  check(JSON.stringify(tabs) === JSON.stringify(["all"].concat(STATUS.counts.map((row) => row.state))),
+    "R5: the chips still read status.total/status.counts (got " + JSON.stringify(tabs) + ")")
+  check(text(chipOf("all")).trim() === "All \u00b7 " + STATUS.total, "R5: the All chip still shows status.total")
+  check(text(chipOf("running")).trim() === "Running \u00b7 1", "R5: the Running chip still shows its count")
+  check(text(chipOf("stopped")).trim() === "Stopped \u00b7 1", "R5: the Stopped chip still shows its count")
 
-  const findings = within(panels, "status-findings-row")
-  check(findings.length === STATUS.findings.length, "R5: one row per status.findings entry")
-  check(findings[0].props["data-code"] === STATUS.findings[0].code, "R5: the finding carries its code")
-  check(text(within(findings[0], "status-findings-message")[0]).trim() === STATUS.findings[0].message,
-    "R5: the finding message is verbatim")
-  check(text(findings[0]).includes(STATUS.findings[0].fix), "R5: the finding fix is shown")
-
-  const derived = within(panels, "derived-findings-row")
-  check(derived.length === STATUS.derived_findings.length, "R5: one row per derived finding")
-  check(within(derived[0], "derived-findings-value")[0] !== undefined &&
-    text(within(derived[0], "derived-findings-value")[0]).trim() === "UNKNOWN",
-    "R5: a derived row's value is honestly UNKNOWN")
-  check(text(derived[0]).includes(STATUS.derived_findings[0].message),
-    "R5: the derived row shows the finding text")
-
-  check(text(one("next-code")).trim() === STATUS.next.code, "R5: the next code is verbatim")
-  check(text(one("next-reason")).trim() === STATUS.next.reason, "R5: the next reason is verbatim")
-  const steps = flatten(one("next-steps")).filter((node) => !node.component && node.type === "li")
-  check(steps.length === STATUS.next.steps.length,
-    "R5: one step per status.next.steps entry (got " + steps.length + ")")
+  const footer = one("version-footer")
+  check(footer !== undefined, "R5: the version footer still renders")
+  check(footer !== undefined && text(footer).includes("ops v" + INFO.version),
+    "R5: the footer still carries the plugin version")
   noRenderErrors("R5")
 }
 
@@ -719,6 +699,19 @@ route = registered.find((contribution) => contribution.area === "routes")
   const dialog = one("card-dialog")
   check(Boolean(dialog), "R6: the card dialog renders")
 
+  // OPS-45: the dialog is two panes inside dialog-body — main text left, facts right
+  const main = one("dialog-main")
+  const meta = one("dialog-meta")
+  const body = one("dialog-body")
+  check(Boolean(main) && Boolean(meta), "R6: the dialog has two panes (dialog-main + dialog-meta)")
+  check(Boolean(body) && within(body, "dialog-main").length === 1 && within(body, "dialog-meta").length === 1,
+    "R6: dialog-main and dialog-meta are the two children of dialog-body")
+  check(Boolean(meta) && String(meta.props.style.borderLeft).includes("1px solid") &&
+    meta.props.style.overflow === "auto",
+    "R6: the right pane has its own border and its own scroll")
+  check(Boolean(main) && main.props.style.overflow === "auto",
+    "R6: the left pane scrolls independently")
+
   const detail = DETAIL["gms-recorder"]
   check(text(one("dialog-title")).trim() === detail.card.Name, "R6: the dialog title is show.card.Name")
   check(text(one("dialog-state")).includes("Running"), "R6: the dialog shows Observed.State")
@@ -730,6 +723,8 @@ route = registered.find((contribution) => contribution.area === "routes")
     JSON.stringify(dialogModel.declaredRows(detail.card).map((row) => row.key)),
     "R6: the Declared rows are the non-empty Declared fields (got " +
     JSON.stringify(declared.map((node) => node.props["data-key"])) + ")")
+  check(declared.every((node) => node.props["data-key"] !== "Notes"),
+    "R6: Declared carries no Notes row (the notes block owns it)")
   const purpose = declared.find((node) => node.props["data-key"] === "Purpose")
   check(Boolean(purpose) && text(within(purpose, "declared-value")[0]).trim() === "record calls",
     "R6: Declared.Purpose is printed verbatim")
@@ -740,13 +735,41 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
     "R6: Observed.Address is verbatim")
 
+  // the change log is the left pane's Activity section
   const changes = within(one("change-log"), "change-row")
   check(changes.length === detail.card.ChangeLog.length, "R6: one row per ChangeLog entry")
   check(text(within(changes[0], "change-how")[0]).trim() === detail.card.ChangeLog[0].How,
     "R6: ChangeLog[].How stays visible verbatim")
   check(text(within(changes[0], "change-at")[0]).trim() === "\u2014",
     "R6: an empty ChangeLog[].At reads as the em dash")
+  check(within(main, "change-log").length === 1 && within(meta, "change-log").length === 0,
+    "R6: Activity (change-log) lives in dialog-main, not in dialog-meta")
+  check(text(dialog).includes("Activity"), "R6: the change log is labelled Activity")
 
+  // Comments: read-only, and honest about the backend
+  const comments = within(main, "dialog-comments")
+  check(comments.length === 1, "R6: the Comments section is in the left pane")
+  check(text(comments[0]).trim() === "Comments are not available in james v1.2.0.",
+    "R6: Comments states the empty case verbatim (got " + JSON.stringify(text(comments[0]).trim()) + ")")
+  check(within(meta, "dialog-comments").length === 0, "R6: Comments is not in the right pane")
+
+  // an empty Declared.Notes draws no block: the notes block prints a value once, never a blank
+  check(byId("dialog-notes").length === 0,
+    "R6: an empty Declared.Notes renders no notes block (got " + byId("dialog-notes").length + ")")
+
+  // identity: id and adapter only; the title owns name and cost
+  check(Boolean(one("meta-id")) && Boolean(one("meta-adapter")),
+    "R6: the right pane carries the card id and adapter")
+  check(text(one("meta-id")).includes(detail.card.ID), "R6: meta-id prints show.card.ID")
+  check(text(one("meta-adapter")).includes(detail.card.Adapter), "R6: meta-adapter prints show.card.Adapter")
+  check(one("meta-name") === undefined && one("meta-cost") === undefined,
+    "R6: the right pane repeats neither Name nor Cost (the title owns them)")
+
+  // the facts moved right: declared, observed, watch, findings, commands are all in dialog-meta
+  for (const id of ["declared-rows", "observed-rows", "dialog-watch", "command-panel"]) {
+    check(within(meta, id).length === 1, "R6: " + id + " is inside dialog-meta")
+    check(within(main, id).length === 0, "R6: " + id + " is not in dialog-main")
+  }
   check(text(one("dialog-watch")).trim() === "not declared", "R6: a null Watch reads not declared")
   check(within(dialog, "detail-finding").length === 0, "R6: a card with no findings shows none")
 
@@ -795,6 +818,19 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(findings.length === detail.findings.length, "R7: the card's own findings render")
   check(findings[0].props["data-code"] === detail.findings[0].code, "R7: the finding code is shown")
   check(text(findings[0]).includes(detail.findings[0].fix), "R7: the finding fix is shown")
+  check(within(one("dialog-meta"), "detail-finding").length === detail.findings.length &&
+    within(one("dialog-main"), "detail-finding").length === 0,
+    "R7: findings live in dialog-meta, not in dialog-main")
+
+  // OPS-45: the description prints exactly once, under the title, and never as a Declared row
+  const notes = byId("dialog-notes")
+  check(notes.length === 1, "R7: dialog-notes renders exactly once (got " + notes.length + ")")
+  check(text(notes[0]).trim() === detail.card.Declared.Notes,
+    "R7: the notes block is Declared.Notes verbatim (got " + JSON.stringify(text(notes[0])) + ")")
+  check(text(one("card-dialog")).split(detail.card.Declared.Notes).length - 1 === 1,
+    "R7: the description text appears once in the whole dialog")
+  check(byId("declared-row").every((node) => node.props["data-key"] !== "Notes"),
+    "R7: no declared-row carries Notes")
   noRenderErrors("R7")
 }
 
@@ -864,83 +900,97 @@ route = registered.find((contribution) => contribution.area === "routes")
   console.log("recorded requests: " + recorded.length + " (all GET, read-only: " + (wrong.length === 0) + ")")
 }
 
-// ===================================== R11 copy commands (plan step only)
+// ===================================== R11 action sub-modal (OPS-46)
 {
   await open({})
-  await clickNode(tileOf("gms-recorder"), "commands: open a card")
-  const model = commandModel.templates(DETAIL["gms-recorder"])
+  await clickNode(tileOf("gms-recorder"), "actions: open a card")
+  const detail = DETAIL["gms-recorder"]
   check(Boolean(one("command-panel")), "R11: the Commands panel renders in the dialog")
-  check(model.length === 5 && JSON.stringify(model.map((entry) => entry.key)) ===
-    JSON.stringify(["start", "stop", "destroy", "ssh", "tunnel"]),
-    "R11: five templates in the order start, stop, destroy, ssh, tunnel (got " +
-    JSON.stringify(model.map((entry) => entry.key)) + ")")
 
-  for (const entry of model) {
-    const button = one("copy-" + entry.key)
-    check(Boolean(one("command-" + entry.key)), "R11: the " + entry.key + " row renders")
-    check(Boolean(button), "R11: the " + entry.key + " copy button renders")
-    check(text(one("command-text-" + entry.key)).trim() === entry.command,
-      "R11: " + entry.key + " prints its exact template (got " +
-      JSON.stringify(text(one("command-text-" + entry.key))) + ")")
-    check(button.props["data-copyable"] === "1" && button.props.disabled !== true,
-      "R11: " + entry.key + " is copyable on a card with an observed address")
+  // five Configure buttons, one per action; no command text and no copy button in the panel
+  const keys = ["start", "stop", "destroy", "ssh", "tunnel"]
+  for (const key of keys) {
+    check(Boolean(one("command-" + key)), "R11: the " + key + " row renders")
+    check(Boolean(one("configure-" + key)), "R11: the " + key + " Configure button renders")
+    check(one("copy-" + key) === undefined, "R11: the panel has no copy-" + key + " button")
+    check(one("command-text-" + key) === undefined, "R11: the panel prints no command text for " + key)
   }
+  check(one("command-state-note") !== undefined &&
+    text(one("command-state-note")).trim() === commandModel.STATE_NOTE,
+    "R11: the panel carries the one honest operation-state line")
+  check(one("action-dialog") === undefined, "R11: no action dialog before Configure")
 
-  // empty Declared fields are omitted from the SSH template, never sent as blanks
-  check(text(one("command-text-ssh")).trim() === "james ssh 10.0.0.4 --print",
-    "R11: SSH omits --user/--port/--key when those fields are empty (got " +
-    JSON.stringify(text(one("command-text-ssh"))) + ")")
+  // START: the copy button waits for How
+  await click("configure-start", "configure start")
+  check(one("action-dialog") !== undefined, "R11: Configure opens the action dialog")
+  check(one("action-dialog").props.role === "dialog" && one("action-dialog").props["aria-modal"] === "true",
+    "R11: the action dialog is a modal dialog")
+  check(one("action-how") !== undefined && one("action-reason") === undefined,
+    "R11: START asks for How (not Reason)")
+  check(one("action-copy").props.disabled === true, "R11: copy is disabled until How is filled")
+  const emptyPreview = text(one("action-preview")).trim()
+  check(emptyPreview === "james start gms-recorder --how \"\"",
+    "R11: an empty How previews an empty quoted value (got " + JSON.stringify(emptyPreview) + ")")
+  check(!emptyPreview.includes("<"), "R11: the preview carries no placeholder")
 
-  // every press is exactly ONE clipboard write, of exactly that row's text
-  for (const entry of model) {
-    clipboardWrites.length = 0
-    await click("copy-" + entry.key, "copy " + entry.key)
-    check(clipboardWrites.length === 1,
-      "R11: the " + entry.key + " click is exactly one clipboard write (got " + clipboardWrites.length + ")")
-    check(clipboardWrites[0] === entry.command,
-      "R11: the " + entry.key + " click copies its own text (got " + JSON.stringify(clipboardWrites[0]) + ")")
-    check(text(one("copy-" + entry.key)).trim() === "Copied", "R11: the button confirms the copy")
-  }
+  const how = one("action-how")
+  check(typeof how.props.onChange === "function", "R11: the How field is editable")
+  how.props.onChange({ target: { value: "record calls" } })
+  await settle()
+  const expected = commandModel.build(detail, "start", { how: "record calls" }).command
+  check(text(one("action-preview")).trim() === expected,
+    "R11: the preview is the exact command (got " + JSON.stringify(text(one("action-preview"))) + ")")
+  check(one("action-copy").props.disabled !== true, "R11: copy is enabled once the entry is complete")
+  check(Boolean(one("action-note")) && text(one("action-note")).includes("transient"),
+    "R11: the note names region/account as transient")
+  check(Boolean(one("action-apply")) && text(one("action-apply")).length > 0,
+    "R11: START carries the apply prose")
 
-  // billed verbs explain the apply step in prose; the access verbs need no apply step
-  for (const key of ["start", "stop", "destroy"]) {
-    const apply = one("command-apply-" + key)
-    check(Boolean(apply) && text(apply).trim().length > 0, "R11: " + key + " carries apply prose")
-  }
-  check(one("command-apply-ssh") === undefined, "R11: SSH has no apply step")
-  check(one("command-apply-tunnel") === undefined, "R11: tunnel has no apply step")
-
-  // what is not in the backend is named, never fabricated
-  check(text(one("command-note-start")).includes("[not in backend]"),
-    "R11: start names region/account as [not in backend]")
-  check(text(one("command-note-tunnel")).includes("[not in backend]"),
-    "R11: tunnel names its local/remote mapping as [not in backend]")
-
-  // no copyable string carries the confirmation flag or a plan id
-  const copyable = model.map((entry) => entry.command)
-  check(copyable.every((command) => !command.includes("--yes")), "R11: no copyable command carries --yes")
-  check(copyable.every((command) => !/--plan\b/i.test(command)), "R11: no copyable command carries --plan")
-  check(copyable.every((command) => !/plan[-_ ]?id/i.test(command)), "R11: no copyable command carries a plan id")
-
-  // the stopped card has no observed address: SSH and tunnel cannot be copied
-  await click("dialog-close", "commands: close")
   clipboardWrites.length = 0
-  await clickNode(tileOf("gms-storage1-fit"), "commands: open the card with no address")
-  for (const key of ["ssh", "tunnel"]) {
-    const button = one("copy-" + key)
-    check(Boolean(button) && button.props["data-copyable"] === "0" && button.props.disabled === true,
-      "R11: " + key + " copy is disabled when Observed.Address is empty")
-    check(button && typeof button.props.onClick !== "function",
-      "R11: a disabled " + key + " button carries no click handler")
-  }
-  // the three billed templates need only the card id, so they stay copyable
-  for (const key of ["start", "stop", "destroy"]) {
-    check(one("copy-" + key).props["data-copyable"] === "1",
-      "R11: " + key + " stays copyable without an address")
-  }
-  check(text(one("command-text-ssh")).trim().includes("\u2014"),
-    "R11: the empty address reads as the em dash")
-  check(clipboardWrites.length === 0, "R11: opening a card copies nothing by itself")
+  await click("action-copy", "copy the start command")
+  check(clipboardWrites.length === 1, "R11: the copy click is exactly one clipboard write (got " + clipboardWrites.length + ")")
+  check(clipboardWrites[0] === expected,
+    "R11: the copy click writes the previewed command (got " + JSON.stringify(clipboardWrites[0]) + ")")
+  check(text(one("action-copy")).trim() === "Copied", "R11: the button confirms the copy")
+
+  // Escape closes the action dialog and leaves the card open; a second Escape closes the card
+  await keydown("Escape", "Escape action")
+  check(one("action-dialog") === undefined, "R11: Escape closes the action dialog")
+  check(one("card-dialog") !== undefined, "R11: Escape leaves the card dialog open")
+  await keydown("Escape", "Escape card")
+  check(one("card-dialog") === undefined && one("action-dialog") === undefined,
+    "R11: a second Escape closes the card")
+
+  // TUNNEL on a card with no observed address: nothing to copy, and the note says so
+  await clickNode(tileOf("gms-storage1-fit"), "actions: open the card with no address")
+  await click("configure-tunnel", "configure tunnel")
+  check(one("action-dialog") !== undefined, "R11: the tunnel dialog opens")
+  check(one("action-local") !== undefined && one("action-remote") !== undefined,
+    "R11: TUNNEL asks for Local and Remote")
+  check(one("action-address").props.readOnly === true, "R11: the address is read-only")
+  check(one("action-address").props.value === "\u2014", "R11: the empty address reads as the em dash")
+  const storageDetail = DETAIL["gms-storage1-fit"]
+  check(one("action-user").props.value === storageDetail.card.Declared.LoginUser,
+    "R11: User is prefilled from Declared")
+  check(String(one("action-port").props.value) === String(storageDetail.card.Declared.Port),
+    "R11: Port is prefilled from Declared")
+  check(one("action-key").props.value === storageDetail.card.Declared.KeyPointer,
+    "R11: Key is prefilled from Declared")
+  check(one("action-copy").props.disabled === true,
+    "R11: tunnel copy is disabled without an address or a local mapping")
+  check(text(one("action-note")).includes("Observed.Address is empty"),
+    "R11: the note says the address is missing (got " + JSON.stringify(text(one("action-note"))) + ")")
+  const local = one("action-local")
+  local.props.onChange({ target: { value: "8080:localhost:5432" } })
+  await settle()
+  check(one("action-copy").props.disabled === true,
+    "R11: a mapping alone does not make a card without an address copyable")
+
+  // Cancel closes the action dialog without closing the card
+  await click("action-cancel", "cancel the tunnel")
+  check(one("action-dialog") === undefined && one("card-dialog") !== undefined,
+    "R11: Cancel closes only the action dialog")
+  check(clipboardWrites.length === 1, "R11: opening and cancelling copy nothing extra")
   noRenderErrors("R11")
 }
 

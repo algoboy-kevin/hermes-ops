@@ -448,15 +448,15 @@ def gate_g4_no_billed(argv_log: list[list[str]], copy_text: str) -> None:
     for needle in ("--yes", "--plan", "--apply", "plan_id", "PLAN_ID"):
         if needle in copy_text:
             findings.append(f"the copyable command text carries {needle!r}")
+    # OPS-46: the text is built from the owner's inputs, so the verbs are literal prefixes
+    # in VERB_PREFIX and the required flag is a literal fragment in the builder.
     for verb in ("start", "stop", "destroy"):
-        if "james " + verb + " " not in copy_text:
+        if f'{verb}: "james {verb} "' not in copy_text:
             findings.append(f"the page no longer builds the {verb} plan step")
-    if "james start " in copy_text and " --how " not in copy_text:
-        findings.append("the start plan step lost its --how placeholder")
-    if "james stop " in copy_text and " --reason " not in copy_text:
-        findings.append("the stop plan step lost its --reason placeholder")
-    if "james destroy " in copy_text and " --reason " not in copy_text:
-        findings.append("the destroy plan step lost its --reason placeholder")
+    if " --how " not in copy_text:
+        findings.append("the start plan step lost its --how flag")
+    if " --reason " not in copy_text:
+        findings.append("the stop/destroy plan steps lost their --reason flag")
     _fail("G4", findings)
 
 
@@ -474,8 +474,8 @@ def test_g4_negative_a_billed_argv_trips_the_gate() -> None:
 
 def test_g4_negative_a_plan_id_in_the_copy_text_trips_the_gate() -> None:
     broken = command_section().replace(
-        "james start \" + id + \" --how ",
-        "james start \" + id + \" --yes --plan plan-9f2c --how ",
+        'const flag = key === "start" ? " --how "',
+        'const flag = key === "start" ? " --yes --plan plan-9f2c --how "',
     )
     assert broken != command_section(), "the G4 mutation did not apply"
     with pytest.raises(GateViolation) as caught:
@@ -606,8 +606,11 @@ def gate_g6_no_client_io(text: str) -> None:
             findings.append(f"the page no longer reads {literal}")
     if "ctx.rest(" not in text:
         findings.append("the page does not read through ctx.rest")
-    if '"command-panel"' not in text or '"copy-" + entry.key' not in text:
-        findings.append("the CommandPanel copy controls are gone")
+    # OPS-46: the panel opens the action sub-modal; the one Copy control lives in it and
+    # still writes through `copyText`, so the page keeps a single clipboard path.
+    if ('"command-panel"' not in text or '"configure-" + entry.key' not in text
+            or '"action-copy"' not in text or "copyText(entry.command)" not in text):
+        findings.append("the CommandPanel Configure controls or the action Copy button are gone")
     _fail("G6", findings)
 
 
