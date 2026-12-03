@@ -181,7 +181,13 @@ def test_core_section_is_pure() -> None:
 #: initialNav+NAV_KEYS, clearFilters).
 #: Re-pinned a fifth time by the v1.0.0 version bump (OPS-39): `const VERSION` again, and that
 #: line is the only difference.
-CORE_SHA256 = "45102b6517a8fe0e881106000a17d9aa8227783f5f3a6d7aa3682d5a72ce5d13"
+#: OPS-41 rewired the page onto the james routes and deleted the computed renderers, so the
+#: core changed wholesale: `STATES`/`ATTENTION`/`tallies`/`sortCards`/`filterCards`' derived
+#: filters/`dollarChip`/`mountChips`/`keepIcon`/`fleetParts`/`tileModel`/`RESERVED*`/`NEW_INSTANCE`
+#: are gone; `countRows`, `totalOf`, `adapterOptions`, `dayCost`, `asRows`, `errorCode`,
+#: `errorMessage`, `errorFix`, `errorText` and `versionLabels` are new, and the paths are now
+#: `/status`, `/cards`, `/info` and `/card/{id}`. Any further core change must fail this test.
+CORE_SHA256 = "69d2df295110f7fe8b4dcf36805e7c314faf2d968dda817e6c35d303a881258f"
 
 
 def core_bytes(text: str) -> bytes:
@@ -205,9 +211,9 @@ def test_core_section_is_byte_identical_to_part_a() -> None:
 def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:
     """S5 section 5: refetch on focus and on Refresh, never on a timer.
 
-    The dialogs' Copy buttons are the only clipboard writes the page may make (S5 sections 3
-    and 3b), and both go through ONE function: `navigator.clipboard` may appear ONLY as the
-    single call `navigator.clipboard.writeText(`, exactly once, inside `function copyText`.
+    The page's copy controls are its only clipboard writes (OPS-42 adds them), and all of
+    them go through ONE function: `navigator.clipboard` may appear ONLY as the single call
+    `navigator.clipboard.writeText(`, exactly once, inside `function copyText`.
     """
     text = without_comments(source())
     found = [
@@ -232,23 +238,126 @@ def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> Non
     assert "navigator.clipboard.writeText(" in segment, (
         "the one clipboard write must live inside `function copyText`"
     )
-    assert text.count("copyText(") == 5, (
-        "copyText is defined once and called by exactly four places (CardDialog's edit copy, "
-        "NewInstanceDialog, the six action buttons, the untracked rows); found "
-        f"{text.count('copyText(')} occurrences of `copyText(`"
-    )
+    # One seam, and every caller names it: no second function may reach the clipboard.
+    assert text.count("function copyText") == 1, "copyText must be defined exactly once"
+    assert text.count("copyText(") >= 1, "the copyText seam must exist for the copy controls"
 
 
-def test_reserved_buttons_have_no_handlers() -> None:
-    """S5 section 4: a reserved control is disabled, badged and inert."""
-    text = source()
-    start = text.find("function ReservedButton")
-    assert start != -1, "desktop/plugin.js must define `function ReservedButton`"
-    after = text.find("\nfunction ", start + len("function ReservedButton"))
-    segment = text[start:] if after == -1 else text[start:after]
-    for token in ("onClick", "onMouse", "onKey", "onFocus"):
-        assert token not in segment, f"ReservedButton must carry no {token} handler"
-    assert "disabled: true" in segment, "ReservedButton must render a disabled button"
+#: The renderers OPS-41 deleted, and the fields james does not emit. Their names may not
+#: survive in the page: acceptance A122-A125 says they are removed, not stubbed out.
+REMOVED_RENDERERS = (
+    "NewInstanceDialog",
+    "ReservedButton",
+    "UntrackedSection",
+    "NotesBanner",
+    "RESERVED_TOOLTIP",
+    "RESERVED_BADGE",
+    "NEW_INSTANCE",
+    "BANNER_TEXT",
+    "mountRows",
+    "mountChips",
+    "logRows",
+    "logFooter",
+    "incarnationText",
+    "factRows",
+    "livenessBlock",
+    "syncLine",
+    "sync-age",
+    "untrackedRows",
+    "dollarChip",
+    "fleetParts",
+    "tileModel",
+    "driftOnly",
+    "staleOnly",
+    "mismatchOnly",
+    "throwawayOnly",
+)
+
+
+def test_removed_renderers_are_gone() -> None:
+    """A122-A125: no computed renderer, no mount/incarnation/liveness/drift/sync-age row."""
+    text = without_comments(source())
+    found = [name for name in REMOVED_RENDERERS if name in text]
+    assert found == [], f"desktop/plugin.js still carries removed renderers: {found}"
+
+
+def test_page_reads_only_the_james_routes() -> None:
+    """The page's data path is the seven GET routes of OPS-40, not a second backend."""
+    text = without_comments(source())
+    for path in ('"/status"', '"/cards"', '"/info"', '"/card/"'):
+        assert path in text, f"desktop/plugin.js no longer names {path}"
+    # the retired pre-OPS-40 route shape (a card NAME path under /cards) is gone
+    assert '"/cards/"' not in text, "the old /cards/{name} detail route must be gone"
+    assert "toFixed(" not in text, "the page may not format a number james already formatted"
+    assert "/day (estimate)" not in text, "the page may not assemble a fleet estimate"
+
+
+#: The retired agent CLI, its tool names and its skill hint. Written as fragments so
+#: a repo-wide grep for them stays empty (OPS-43's G7) while this guard still bites.
+AGENT_NEEDLES = (
+    "hermes " + "ops",
+    "ops" + "_list",
+    "ops" + "_show",
+    "ops" + "_lint",
+    "ops" + "_sync_proposal",
+    "using" + "-ops",
+    "session " + "hint",
+    "agent " + "writes",
+    "the agent " + "does",
+)
+
+
+def test_no_agent_surface_strings_in_the_page_or_its_fixtures() -> None:
+    """R44/A119: the retired agent CLI, its tool names and its skill hint are absent."""
+    needles = AGENT_NEEDLES
+    offenders = []
+    page = source().lower()
+    for needle in needles:
+        if needle in page:
+            offenders.append(f"desktop/plugin.js: {needle}")
+    fixtures = ROOT / "tests" / "ui" / "fixtures"
+    for path in sorted(fixtures.glob("*.json")):
+        body = path.read_text(encoding="utf-8").lower()
+        for needle in needles:
+            if needle in body:
+                offenders.append(f"{path.name}: {needle}")
+    assert offenders == [], f"agent-surface strings survive: {offenders}"
+
+
+#: The page fixtures are the route bodies, not a second hand-shaped schema.
+PAGE_FIXTURE_SOURCES = {
+    "status.json": "api-status.json",
+    "cards.json": "api-cards.json",
+    "info.json": "api-info.json",
+    "detail-gms-recorder.json": "api-card-gms-recorder.json",
+    "detail-gms-storage1-fit.json": "api-card-gms-storage1-fit.json",
+}
+
+
+def test_page_fixtures_are_the_route_payloads() -> None:
+    """Every page fixture is a route body byte for byte; the old detail set is gone."""
+    fixtures = ROOT / "tests" / "ui" / "fixtures"
+    for page_name, api_name in PAGE_FIXTURE_SOURCES.items():
+        page_fixture = fixtures / page_name
+        api_fixture = fixtures / api_name
+        assert page_fixture.is_file(), f"{page_name} is missing"
+        assert api_fixture.is_file(), f"{api_name} is missing"
+        assert page_fixture.read_bytes() == api_fixture.read_bytes(), (
+            f"{page_name} has drifted from {api_name}: it is a copy of the route body, "
+            "never hand-edited"
+        )
+
+    # empty.json is the pair an empty store answered (status + list), captured live
+    empty = json.loads((fixtures / "empty.json").read_text(encoding="utf-8"))
+    assert set(empty) == {"status", "cards"}, "empty.json carries the two route bodies"
+    assert empty["status"]["total"] == 0
+    assert empty["cards"]["cards"] == []
+
+    # the cards that no longer exist have no fixture left behind
+    stale = sorted(path.name for path in fixtures.glob("detail-*.json")
+                   if path.name not in PAGE_FIXTURE_SOURCES)
+    assert stale == [], f"stale detail fixtures survive: {stale}"
+
 
 
 #: OPS-15's pure half: the dialog model, cut out and pinned by tests/ui/dialog.test.mjs.

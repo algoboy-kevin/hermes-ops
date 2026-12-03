@@ -1,321 +1,44 @@
 {
+  "body": "",
   "card": {
-    "account": "do-prod",
-    "address": "10.0.0.4",
-    "allow_run": "yes",
-    "cpu_count": null,
-    "created_at": "2026-11-26T08:00:00Z",
-    "disk_used_gb": null,
-    "dollars_per_day": 1.2,
-    "keep": "keep",
-    "key_pointer": null,
-    "last_observed_at": "2026-11-27T09:00:00Z",
-    "last_observed_how": "doctl compute droplet list",
-    "launched_at": null,
-    "liveness": "ok",
-    "login_user": null,
-    "mismatch": [
+    "Adapter": "digitalocean",
+    "ChangeLog": [
       {
-        "declared": "9f3a1c2",
-        "observed": "82ddc55",
-        "product": "gms",
-        "status": "mismatch"
+        "At": "",
+        "Field": "state",
+        "How": "doctl compute droplet list",
+        "Verb": "observe"
       }
     ],
-    "mount_flags": [
-      {
-        "declared": "9f3a1c2",
-        "observed": "82ddc55",
-        "product": "gms",
-        "status": "mismatch"
-      }
-    ],
-    "mounts": [
-      {
-        "build_tag": "9f3a1c2",
-        "product": "gms",
-        "seen_at": "2026-11-26T09:00:00Z",
-        "source": "declared"
-      },
-      {
-        "build_tag": "82ddc55",
-        "product": "gms",
-        "seen_at": "2026-11-27T09:00:00Z",
-        "source": "observed"
-      }
-    ],
-    "name": "gms-recorder",
-    "newest_file_age_s": null,
-    "notes": "Records calls.\n\n- keep an eye on disk",
-    "observed_age_s": 10800,
-    "observed_text": "observed 3h ago",
-    "process_alive": null,
-    "purpose": "record calls",
-    "ram_mb": null,
-    "rate_source": "manual",
-    "rate_text": "$1.20/day (manual)",
-    "region": "sgp1",
-    "route": null,
-    "running_rate": 1.2,
-    "services": null,
-    "size_slug": null,
-    "ssh_port": 22,
-    "stale": false,
-    "state": "running",
-    "stopped_rate": 1.2,
-    "storage_gb": null,
-    "type": "droplet",
-    "updated_at": "2026-11-27T09:00:00Z",
-    "uptime_s": null,
-    "watch_free_gb": null,
-    "watch_path": null,
-    "watch_process": null
+    "Declared": {
+      "DesiredBuild": "",
+      "HourlyRate": "0.05",
+      "Keep": false,
+      "KeyPointer": "",
+      "LoginUser": "",
+      "MonthlyRate": "",
+      "Notes": "",
+      "Port": 0,
+      "Purpose": "record calls",
+      "RateSource": "manual",
+      "Route": ""
+    },
+    "ID": "gms-recorder",
+    "Name": "gms-recorder",
+    "Observed": {
+      "Address": "10.0.0.4",
+      "ProviderID": "398124477",
+      "RunningBuild": "82ddc55",
+      "Size": "s-1vcpu-1gb",
+      "Specs": "1 vCPU / 1024 MiB",
+      "State": "running"
+    },
+    "Watch": null
   },
-  "classes": {
-    "account": "declared",
-    "address": "observed",
-    "allow_run": "declared",
-    "cpu_count": "observed",
-    "disk_used_gb": "observed",
-    "keep": "declared",
-    "key_pointer": "declared",
-    "launched_at": "observed",
-    "liveness": "observed",
-    "login_user": "declared",
-    "newest_file_age_s": "observed",
-    "notes": "declared",
-    "process_alive": "observed",
-    "purpose": "declared",
-    "ram_mb": "observed",
-    "rate_source": "declared",
-    "region": "declared",
-    "route": "declared",
-    "running_rate": "declared",
-    "services": "observed",
-    "size_slug": "observed",
-    "ssh_port": "declared",
-    "state": "observed",
-    "stopped_rate": "declared",
-    "storage_gb": "observed",
-    "type": "declared",
-    "uptime_s": "observed",
-    "watch_free_gb": "observed",
-    "watch_path": "declared",
-    "watch_process": "declared"
-  },
-  "command": "hermes ops set gms-recorder FIELD=VALUE [--mount PRODUCT=TAG] [--note TEXT]",
-  "commands": {
-    "check": "hermes ops check gms-recorder",
-    "ssh": "hermes ops ssh gms-recorder",
-    "start_plan": null,
-    "stop_plan": "hermes ops stop gms-recorder",
-    "sync": "hermes ops sync --account do-prod --region sgp1",
-    "tunnel": "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print"
-  },
-  "drift": [
-    {
-      "card_value": "s-1vcpu-1gb",
-      "cloud_value": "s-2vcpu-4gb",
-      "field": "size_slug",
-      "seen_at": "2026-11-27T11:00:00Z"
-    },
-    {
-      "card_value": "running",
-      "cloud_value": "stopped",
-      "field": "state",
-      "seen_at": "2026-11-27T11:00:00Z"
-    }
-  ],
-  "incarnations": [
-    {
-      "card": "gms-recorder",
-      "ended_at": null,
-      "last_address": null,
-      "n": 1,
-      "provider_id": "d-1",
-      "started_at": "2026-11-27T09:00:00Z"
-    }
-  ],
-  "liveness": {
-    "checked_at": null,
-    "newest_file_age_s": null,
-    "process_alive": null,
-    "state": "alive",
-    "uptime_s": null,
-    "watch_free_gb": null
-  },
-  "log": [
-    {
-      "actor": "agent",
-      "at": "2026-11-27T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "mount:gms:observed",
-      "id": 14,
-      "kind": "observe",
-      "new": "82ddc55",
-      "note": "doctl compute droplet list",
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-27T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "address",
-      "id": 13,
-      "kind": "observe",
-      "new": "10.0.0.4",
-      "note": "doctl compute droplet list",
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-27T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "state",
-      "id": 12,
-      "kind": "observe",
-      "new": "running",
-      "note": "doctl compute droplet list",
-      "old": "drafted"
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-27T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "incarnation",
-      "id": 11,
-      "kind": "observe",
-      "new": "d-1",
-      "note": "doctl compute droplet list",
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-27T08:59:00Z",
-      "card": "gms-recorder",
-      "field": "liveness",
-      "id": 10,
-      "kind": "observe",
-      "new": "ok",
-      "note": "manual probe",
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "mount:gms:declared",
-      "id": 9,
-      "kind": "set",
-      "new": "9f3a1c2",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "rate_source",
-      "id": 8,
-      "kind": "set",
-      "new": "manual",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "stopped_rate",
-      "id": 7,
-      "kind": "set",
-      "new": "1.2",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T09:00:00Z",
-      "card": "gms-recorder",
-      "field": "running_rate",
-      "id": 6,
-      "kind": "set",
-      "new": "1.2",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T08:00:00Z",
-      "card": "gms-recorder",
-      "field": "notes",
-      "id": 5,
-      "kind": "add",
-      "new": "Records calls.\n\n- keep an eye on disk",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T08:00:00Z",
-      "card": "gms-recorder",
-      "field": "purpose",
-      "id": 4,
-      "kind": "add",
-      "new": "record calls",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T08:00:00Z",
-      "card": "gms-recorder",
-      "field": "region",
-      "id": 3,
-      "kind": "add",
-      "new": "sgp1",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T08:00:00Z",
-      "card": "gms-recorder",
-      "field": "account",
-      "id": 2,
-      "kind": "add",
-      "new": "do-prod",
-      "note": null,
-      "old": null
-    },
-    {
-      "actor": "agent",
-      "at": "2026-11-26T08:00:00Z",
-      "card": "gms-recorder",
-      "field": "type",
-      "id": 1,
-      "kind": "add",
-      "new": "droplet",
-      "note": null,
-      "old": null
-    }
-  ],
-  "log_total": 14,
-  "mounts": [
-    {
-      "build_tag": "9f3a1c2",
-      "product": "gms",
-      "seen_at": "2026-11-26T09:00:00Z",
-      "source": "declared"
-    },
-    {
-      "build_tag": "82ddc55",
-      "product": "gms",
-      "seen_at": "2026-11-27T09:00:00Z",
-      "source": "observed"
-    }
-  ],
-  "unavailable": {
-    "start_plan": "gms-recorder is running; start needs stopped"
-  }
+  "command": "show",
+  "cost_per_day": "1.20",
+  "findings": [],
+  "ok": true,
+  "schema": 1,
+  "section": ""
 }
