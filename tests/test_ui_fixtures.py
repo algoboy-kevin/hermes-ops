@@ -1,16 +1,16 @@
-"""The ops desktop page's fixtures are what the REAL API answers (OPS-14 part A).
+"""The page's fixtures are exactly what the seven routes answer (OPS-40).
 
-A hand-shaped fixture once let a page crash pass its smoke test (the reference lesson:
-the API sent counters the fixture never had), so the page's node tests read
-``tests/ui/fixtures/*.json`` generated HERE: a throwaway HERMES_HOME seeded through the
-real store functions, the real ``dashboard/plugin_api.py`` routes over it, and the store
-clock pinned to one stamp, so every age, stale flag and rate is deterministic.
+A hand-shaped fixture once let a page crash pass its smoke test, so the page's
+node tests read ``tests/ui/fixtures/api-*.json`` generated HERE: a fake ``james``
+on PATH answers the same envelopes the real binary emits (v1.2.0 shapes, golden
+``go-james/testdata/json``), the real ``dashboard/plugin_api.py`` routes serve
+them, and each fixture is the response body byte for byte.
 
 Regenerate after an intended API change::
 
     OPS_UI_REGEN=1 pytest tests/test_ui_fixtures.py
 
-Skipped when FastAPI is absent (the 3.9 gate); the fixtures it wrote stay committed.
+Skipped when FastAPI is absent; the fixtures it wrote stay committed.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ import json
 import os
 import sys
 from pathlib import Path
-from urllib.parse import quote
 
 import pytest
 
@@ -29,29 +28,37 @@ pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-import store  # noqa: E402
+from test_dashboard_james import (  # noqa: E402
+    EMPTY_LIST, allow_real_subprocess, install_fake_james, sample_replies,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 API_FILE = ROOT / "dashboard" / "plugin_api.py"
 FIXTURES = ROOT / "tests" / "ui" / "fixtures"
 PREFIX = "/api/plugins/ops"
 
-#: The store clock every payload is computed against (ages in the fixtures depend on it).
-FROZEN = "2026-11-27T12:00:00Z"
+#: fixture stem -> route, in the order the fixtures are produced
+ROUTES = (
+    ("api-info", "/info"),
+    ("api-cards", "/cards"),
+    ("api-status", "/status"),
+    ("api-check", "/check"),
+    ("api-doctor", "/doctor"),
+    ("api-sync", "/sync?adapter=aws&region=us-east-1"),
+    ("api-card-gms-recorder", "/card/gms-recorder"),
+    ("api-card-gms-storage1-fit", "/card/gms-storage1-fit"),
+)
 
-RECORD = "doctl compute droplet list"
-DESCRIBE = "aws ec2 describe-instances"
 
-CARD_NAMES = {
-    "gms-recorder", "old-ec2", "draft-box", "gone-box", "naked-run", "many-mounts",
-    "quiet-box",
-}
+@pytest.fixture(autouse=True)
+def _real_subprocess_for_this_module(monkeypatch):
+    allow_real_subprocess(monkeypatch)
+    yield
 
 
-# ----------------------------------------------------------------------- plumbing
 def _load_api():
-    """Load dashboard/plugin_api.py under a unique name, as the host would."""
-    name = "ops_plugin_api_under_test"
+    """Load dashboard/plugin_api.py by file path, as the Hermes host does."""
+    name = "ops_plugin_api_fixture_gen"
     spec = importlib.util.spec_from_file_location(name, API_FILE)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -66,195 +73,47 @@ def _client(module) -> TestClient:
 
 
 def _get(client: TestClient, path: str) -> dict:
-    response = client.get(path)
+    response = client.get(PREFIX + path)
     assert response.status_code == 200, (path, response.text)
     return response.json()
 
 
-def _seed() -> None:
-    """The seven cards the page must render, every write stamped with a fixed `now`.
+def _build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, dict]:
+    """stem -> payload, every one produced by the real API over fake james."""
+    fake = install_fake_james(tmp_path, monkeypatch)
+    client = _client(_load_api())
 
-    covered: running/stopped/drafted/destroyed, priced and unpriced, a mismatch, two
-    sources, throwaway and keep, observed just now and days ago, never observed, a card
-    with no notes, one product on a card and three.
+    out: dict[str, dict] = {stem: _get(client, path) for stem, path in ROUTES}
 
-    OPS-22 adds what the page's new keys read, all through the store functions: two sync
-    runs (one an hour before the frozen clock, one three days), two untracked rows, two
-    drift rows on one card, a stored liveness per card (`ok`, `down`, `unknown`) and the
-    one `check` log row (old-ec2's dead verdict, which is also its `checked_at`). The
-    liveness observations are stamped BEFORE each card's pinned last observation, so the
-    ages the older assertions pin do not move.
-    """
-    con = store.connect()
-    try:
-        store.add_card(
-            con, "gms-recorder",
-            {"type": "droplet", "account": "do-prod", "region": "sgp1",
-             "purpose": "record calls",
-             "notes": "Records calls.\n\n- keep an eye on disk"},
-            now="2026-11-26T08:00:00Z",
-        )
-        store.set_card(
-            con, "gms-recorder",
-            {"running_rate": "1.20", "stopped_rate": "1.20", "rate_source": "manual"},
-            mounts={"gms": "9f3a1c2"}, now="2026-11-26T09:00:00Z",
-        )
-        store.observe_card(
-            con, "gms-recorder", {"liveness": "ok"}, how="manual probe",
-            now="2026-11-27T08:59:00Z",
-        )
-        store.observe_card(
-            con, "gms-recorder", {"state": "running", "address": "10.0.0.4"},
-            how=RECORD, mounts={"gms": "82ddc55"}, incarnation="d-1",
-            now="2026-11-27T09:00:00Z",
-        )
+    # the empty store: james answers a list with no cards, so the page shows its
+    # EmptyState rather than a placeholder row
+    fake.reply({"list": {"json": EMPTY_LIST}})
+    out["api-empty-cards"] = _get(client, "/cards")
 
-        store.add_card(
-            con, "old-ec2",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1",
-             "purpose": "old box", "keep": "throwaway"},
-            now="2026-11-24T08:00:00Z",
-        )
-        store.set_card(
-            con, "old-ec2",
-            {"running_rate": "0.50", "stopped_rate": "0.08", "rate_source": "catalog"},
-            now="2026-11-24T09:00:00Z",
-        )
-        store.observe_card(
-            con, "old-ec2", {"state": "running"}, how=DESCRIBE,
-            incarnation="i-1", now="2026-11-25T09:00:00Z",
-        )
-        store.observe_card(
-            con, "old-ec2", {"liveness": "down"}, how="check old-ec2 over ssh",
-            actor="check", now="2026-11-25T11:30:00Z",
-        )
-        store.observe_card(
-            con, "old-ec2", {"state": "stopped"}, how=DESCRIBE, now="2026-11-25T12:00:00Z",
-        )
-
-        store.add_card(
-            con, "draft-box",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1"},
-            now="2026-11-26T10:00:00Z",
-        )
-
-        store.add_card(
-            con, "gone-box",
-            {"type": "droplet", "account": "do-prod", "region": "sgp1", "purpose": "retired"},
-            now="2026-11-24T10:00:00Z",
-        )
-        store.observe_card(
-            con, "gone-box", {"state": "destroyed"}, how=RECORD, incarnation="d-0",
-            now="2026-11-24T11:00:00Z",
-        )
-
-        store.add_card(
-            con, "naked-run",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1",
-             "purpose": "no rate on file"},
-            now="2026-11-27T08:00:00Z",
-        )
-        store.observe_card(
-            con, "naked-run", {"state": "running"}, how=DESCRIBE, incarnation="i-2",
-            now="2026-11-27T11:30:00Z",
-        )
-
-        store.add_card(
-            con, "many-mounts",
-            {"type": "droplet", "account": "do-prod", "region": "sgp1",
-             "purpose": "three products"},
-            now="2026-11-27T08:10:00Z",
-        )
-        store.set_card(
-            con, "many-mounts",
-            {"running_rate": "2.00", "stopped_rate": "2.00", "rate_source": "manual"},
-            now="2026-11-27T08:20:00Z",
-        )
-        store.observe_card(
-            con, "many-mounts", {"state": "running"},
-            how=RECORD, mounts={"gms": "1", "rec": "2", "hub": "3"}, incarnation="d-2",
-            now="2026-11-27T11:59:30Z",
-        )
-
-        store.add_card(
-            con, "quiet-box",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1",
-             "purpose": "keeps running", "keep": "keep"},
-            now="2026-11-26T11:00:00Z",
-        )
-        store.set_card(
-            con, "quiet-box",
-            {"running_rate": "0.10", "stopped_rate": "0.10", "rate_source": "manual"},
-            now="2026-11-26T11:10:00Z",
-        )
-        store.observe_card(
-            con, "quiet-box", {"state": "running"}, how=DESCRIBE, incarnation="i-3",
-            now="2026-11-27T11:00:00Z",
-        )
-        store.observe_card(
-            con, "quiet-box", {"liveness": "unknown"}, how="manual probe",
-            now="2026-11-27T11:05:00Z",
-        )
-
-        # OPS-22: the tables the page's new summary keys and tiles read.
-        store.put_sync_run(con, "do-prod", "sgp1", proposal_id="p-old", calls=3, denied=0,
-                           now="2026-11-24T12:00:00Z")
-        store.put_sync_run(con, "kevin", "ap-southeast-1", proposal_id="p-new", calls=5,
-                           denied=1, now="2026-11-27T11:00:00Z")
-        store.replace_untracked(con, "prod", "ap-southeast-1", [
-            {"provider_id": "i-900", "provider": "ec2", "size": "t3.micro",
-             "state": "running", "dollars_per_day": 0.0104},
-            {"provider_id": "d-900", "provider": "droplet", "size": "s-1vcpu-1gb",
-             "state": "stopped", "dollars_per_day": None},
-        ], now="2026-11-27T11:00:00Z")
-        store.replace_drift(con, "do-prod", "sgp1", [
-            {"card": "gms-recorder", "field": "size_slug",
-             "cloud_value": "s-2vcpu-4gb", "card_value": "s-1vcpu-1gb"},
-            {"card": "gms-recorder", "field": "state",
-             "cloud_value": "stopped", "card_value": "running"},
-        ], now="2026-11-27T11:00:00Z")
-    finally:
-        con.close()
-
-
-def _payloads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict:
-    """filename -> payload, every one produced by the real API under a frozen clock."""
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
-    _seed()
-
-    api = _load_api()
-    monkeypatch.setattr(api.store, "now_utc", lambda: FROZEN)
-    client = _client(api)
-
-    listing = _get(client, PREFIX + "/cards")
-    out = {"cards.json": listing}
-    for card in listing["cards"]:
-        name = card["name"]
-        out["detail-%s.json" % name] = _get(client, PREFIX + "/cards/" + quote(name))
-
-    # the empty store: a second home with no db at all (a GET must not create one)
-    missing_home = tmp_path / "empty-home"
-    monkeypatch.setenv("HERMES_HOME", str(missing_home))
-    out["empty.json"] = _get(client, PREFIX + "/cards")
-    assert not missing_home.exists(), "a GET created the store's directory"
+    # the failure the page must render without rows: exit 2, no envelope at all
+    fake.reply({"status": {"exit": 2, "raw": ""}})
+    failed = client.get(PREFIX + "/status")
+    assert failed.status_code == 503, failed.text
+    out["api-error-store"] = {"status": failed.status_code, "body": failed.json()}
     return out
 
 
 def _text(payload) -> str:
-    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
 # ------------------------------------------------------------------------- tests
 def test_ui_fixtures_match_what_the_api_returns(monkeypatch, tmp_path: Path) -> None:
-    generated = {name: _text(payload) for name, payload in _payloads(monkeypatch, tmp_path).items()}
+    generated = {stem: _text(payload) for stem, payload in _build(monkeypatch, tmp_path).items()}
 
     if os.environ.get("OPS_UI_REGEN") == "1":
         FIXTURES.mkdir(parents=True, exist_ok=True)
-        for name, text in generated.items():
-            (FIXTURES / name).write_text(text, encoding="utf-8")
+        for stem, text in generated.items():
+            (FIXTURES / (stem + ".json")).write_text(text, encoding="utf-8")
 
     committed = (
-        {path.name: path.read_text(encoding="utf-8") for path in FIXTURES.glob("*.json")}
+        {path.stem: path.read_text(encoding="utf-8")
+         for path in FIXTURES.glob("api-*.json")}
         if FIXTURES.is_dir() else {}
     )
     missing = sorted(set(generated) - set(committed))
@@ -263,108 +122,63 @@ def test_ui_fixtures_match_what_the_api_returns(monkeypatch, tmp_path: Path) -> 
         "tests/ui/fixtures/ and the API disagree on the file set:"
         f" missing={missing} extra={extra}; regenerate with OPS_UI_REGEN=1"
     )
-    drifted = [name for name in sorted(generated) if committed[name] != generated[name]]
+    drifted = [stem for stem in sorted(generated) if committed[stem] != generated[stem]]
     assert drifted == [], (
         f"these fixtures are out of date with the API: {drifted}; regenerate with OPS_UI_REGEN=1"
     )
 
 
-def test_the_fixture_covers_every_case_the_page_renders(monkeypatch, tmp_path: Path) -> None:
-    payloads = _payloads(monkeypatch, tmp_path)
-    listing = payloads["cards.json"]
+def test_the_fixture_covers_every_route_and_both_non_200_states(monkeypatch,
+                                                               tmp_path: Path) -> None:
+    payloads = _build(monkeypatch, tmp_path)
+    expected = {stem for stem, _ in ROUTES} | {"api-empty-cards", "api-error-store"}
+    assert set(payloads) == expected
 
-    cards = {card["name"]: card for card in listing["cards"]}
-    assert set(cards) == CARD_NAMES
-    assert listing["summary"]["cards_total"] == 7
-    assert listing["summary"]["by_state"] == {
-        "drafted": 1, "running": 4, "stopped": 1, "destroyed": 1,
-    }
-    assert listing["summary"]["unpriced"] == 1          # naked-run has no rate
-    assert cards["gms-recorder"]["dollars_per_day"] == 1.2
-    assert cards["gms-recorder"]["rate_source"] == "manual"
-    # the API sends the full mount flag row (S5 section 6 names three of its keys)
-    assert [(flag["product"], flag["observed"], flag["declared"], flag["status"])
-            for flag in cards["gms-recorder"]["mismatch"]] == [
-        ("gms", "82ddc55", "9f3a1c2", "mismatch")
+
+def test_the_fixture_carries_the_shapes_the_page_reads(monkeypatch,
+                                                       tmp_path: Path) -> None:
+    payloads = _build(monkeypatch, tmp_path)
+
+    # /cards: list.cards[] keys are lowercase; a null findings stays null
+    cards = payloads["api-cards"]
+    assert set(cards) == {"schema", "command", "ok", "cards", "findings"}
+    assert set(cards["cards"][0]) == {"id", "name", "adapter", "state", "cost_per_day"}
+    assert cards["findings"] is None
+    assert [card["cost_per_day"] for card in cards["cards"]] == ["1.20", "?"]
+
+    # /status: `total` is james' number (not len(cards)); costs[].card is a path;
+    # mismatches is null, never an invented empty array
+    status = payloads["api-status"]
+    assert status["total"] == 2
+    assert [cost["card"] for cost in status["costs"]] == [
+        "machines/gms-recorder.yaml", "machines/gms-storage1-fit.yaml",
     ]
-    assert cards["gms-recorder"]["observed_age_s"] == 10800      # 12:00 - 09:00
-    assert cards["old-ec2"]["stale"] is True
-    assert cards["draft-box"]["last_observed_at"] is None
-    assert cards["draft-box"]["observed_age_s"] is None
-    assert cards["naked-run"]["dollars_per_day"] is None
-    assert cards["many-mounts"]["observed_age_s"] == 30
-    assert len(cards["many-mounts"]["mounts"]) == 3
-    assert cards["gone-box"]["state"] == "destroyed"
+    assert status["mismatches"] is None
+    assert status["stale"] == ["machines/gms-storage1-fit.yaml"]
+    assert status["next"]["steps"]
 
-    # OPS-22: the new summary keys and the per-tile drift / liveness / check stamp.
-    assert listing["summary"]["sync"] == {
-        "last_sync_at": "2026-11-27T11:00:00Z",
-        "age_s": 3600,
-        "stale": False,
-        "accounts": [
-            {"account": "do-prod", "region": "sgp1", "at": "2026-11-24T12:00:00Z"},
-            {"account": "kevin", "region": "ap-southeast-1", "at": "2026-11-27T11:00:00Z"},
-        ],
-    }
-    assert listing["summary"]["untracked"] == 2
-    assert listing["summary"]["drifted"] == 1
-    assert [(row["provider"], row["provider_id"]) for row in listing["untracked"]] == [
-        ("droplet", "d-900"), ("ec2", "i-900"),
-    ]
-    assert "seen_at" not in listing["untracked"][0]
-    assert set(listing["untracked"][0]) == {
-        "provider_id", "provider", "account", "region", "size", "state", "dollars_per_day",
-    }
-    assert cards["gms-recorder"]["drift"] == {
-        "field": "size_slug", "cloud_value": "s-2vcpu-4gb",
-        "card_value": "s-1vcpu-1gb", "count": 2,
-    }
-    assert cards["gms-recorder"]["liveness"] == "alive"
-    assert cards["gms-recorder"]["checked_at"] is None      # no `check` row for it
-    assert cards["old-ec2"]["drift"] is None
-    assert cards["old-ec2"]["liveness"] == "dead"
-    assert cards["old-ec2"]["checked_at"] == "2026-11-25T11:30:00Z"
-    assert cards["quiet-box"]["liveness"] == "unknown"
-    assert cards["draft-box"]["liveness"] == "unknown"
-    assert cards["draft-box"]["checked_at"] is None
+    # /card/{id}: show.card keys are capitalised, Watch is null, ChangeLog has At
+    show = payloads["api-card-gms-storage1-fit"]
+    assert {"ID", "Name", "Adapter", "Declared", "Observed", "Watch",
+            "ChangeLog"} <= set(show["card"])
+    assert show["card"]["Watch"] is None
+    assert show["card"]["ChangeLog"][0]["At"] == ""
+    assert show["cost_per_day"] == "?"
+    assert show["card"]["Declared"]["KeyPointer"] == "~/.ssh/kevin-tailscale-tokyo.pem"
 
-    detail = payloads["detail-gms-recorder.json"]
-    assert set(detail) == {"card", "classes", "mounts", "incarnations", "log", "log_total",
-                          "command", "liveness", "drift", "commands", "unavailable"}
-    assert detail["card"]["notes"] == "Records calls.\n\n- keep an eye on disk"
-    assert detail["classes"]["state"] == "observed"
-    assert [incarnation["provider_id"] for incarnation in detail["incarnations"]] == ["d-1"]
-    ids = [row["id"] for row in detail["log"]]
-    assert ids == sorted(ids, reverse=True)
-    assert "hermes ops set gms-recorder" in detail["command"]
+    # /info: the plugin's own version beside james' verbatim answer
+    info = payloads["api-info"]
+    assert info["plugin"] == "ops"
+    assert info["james"] == sample_replies()["version"]["json"]
+    assert info["james"]["version"] == "v1.2.0"
 
-    assert detail["liveness"] == {
-        "state": "alive",
-        "process_alive": None,
-        "newest_file_age_s": None,
-        "watch_free_gb": None,
-        "uptime_s": None,
-        "checked_at": None,
-    }
-    assert detail["drift"] == [
-        {"field": "size_slug", "cloud_value": "s-2vcpu-4gb",
-         "card_value": "s-1vcpu-1gb", "seen_at": "2026-11-27T11:00:00Z"},
-        {"field": "state", "cloud_value": "stopped",
-         "card_value": "running", "seen_at": "2026-11-27T11:00:00Z"},
-    ]
-    assert detail["commands"]["tunnel"] == (
-        "hermes ops tunnel gms-recorder -L 8080:localhost:80 --print"
-    )
-    assert detail["commands"]["start_plan"] is None
-    assert detail["unavailable"] == {"start_plan": "gms-recorder is running; start needs stopped"}
+    # /doctor and /sync carry their register keys, nulls included
+    doctor = payloads["api-doctor"]
+    assert doctor["store_ok"] is True and doctor["unmanaged"] is None
+    assert payloads["api-sync"]["proposals"][0]["card"] == "gms-storage1-fit"
 
-    empty = payloads["empty.json"]
-    assert empty["cards"] == []
-    assert empty["summary"]["cards_total"] == 0
-    assert empty["summary"]["by_state"] == {
-        "drafted": 0, "running": 0, "stopped": 0, "destroyed": 0,
-    }
-    assert empty["summary"]["sync"] is None
-    assert empty["summary"]["untracked"] == 0
-    assert empty["summary"]["drifted"] == 0
-    assert empty["untracked"] == []
+    # the two non-200 states
+    assert payloads["api-empty-cards"]["cards"] == []
+    assert payloads["api-empty-cards"]["findings"] is None
+    assert payloads["api-error-store"]["status"] == 503
+    assert payloads["api-error-store"]["body"]["code"] == "store_unavailable"
