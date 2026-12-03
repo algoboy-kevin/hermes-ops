@@ -24,7 +24,6 @@ import store
 
 ROOT = Path(__file__).resolve().parent.parent
 API_FILE = ROOT / "dashboard" / "plugin_api.py"
-INIT_FILE = ROOT / "__init__.py"
 
 NOW = "2026-11-29T05:00:00Z"
 SEEN = "2026-11-29T04:47:00Z"
@@ -84,17 +83,6 @@ def _load_api():
     return module
 
 
-def _load_plugin():
-    name = "ops_plugin_guidance_untracked_known_under_test"
-    spec = importlib.util.spec_from_file_location(
-        name, INIT_FILE, submodule_search_locations=[str(ROOT)]
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def _adopted(db, name="adopted-one"):
     rc, out, err = _run(["adopt", PID, name, "--actor", "kevin"], db)
     assert (rc, err) == (0, ""), err
@@ -134,17 +122,6 @@ def test_page_api_rows_and_count_hide_adopted_instance(tmp_path, monkeypatch):
     assert body["summary"]["untracked"] == 0
 
 
-def test_hint_count_hides_adopted_instance(tmp_path, monkeypatch):
-    _home(tmp_path, monkeypatch)
-    db = store.db_path()
-    _seed(db)
-    _adopted(db)
-
-    text = _load_plugin()._prompt_section()
-    assert "(1 live)" in text          # the hint really rendered
-    assert "untracked" not in text
-
-
 def test_stored_table_still_holds_the_adopted_row(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     db = store.db_path()
@@ -177,8 +154,6 @@ def test_ended_incarnation_hides_the_row(tmp_path, monkeypatch):
 
     assert _ids(db) == [PID]                       # unfiltered still shows it
     assert _ids(db, hide_known=True) == []         # syncer parity hides ended ids
-    text = _load_plugin()._prompt_section()         # a destroyed card gives no hint
-    assert text == "" or "untracked" not in text
 
 
 def test_unknown_id_still_shown_counted_and_adoptable(tmp_path, monkeypatch):

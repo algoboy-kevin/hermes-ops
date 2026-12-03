@@ -1,6 +1,6 @@
 name: ops
-version: 0.2.0
-description: "Cards for the cloud machines you keep: cost per day, mounted build, specs, state. The agent writes them through `hermes ops`."
+version: 1.0.0
+description: "Desktop page over `james --json`: the cloud machines you keep, with cost per day, state, specs and what changed. Read-only: seven GET routes, no tools, no hooks, no CLI verbs."
 author: kevin
 kind: standalone
 requires_hermes: ">=0.21.5"
@@ -8,9 +8,5 @@ platforms:
   - macos
   - linux
   - windows
-provides_tools:
-  - ops_list
-  - ops_show
-  - ops_lint
-  - ops_sync_proposal
+provides_tools: []
 provides_hooks: []
