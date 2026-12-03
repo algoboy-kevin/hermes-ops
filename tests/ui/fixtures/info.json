@@ -1,0 +1,10 @@
+{
+  "james": {
+    "command": "version",
+    "ok": true,
+    "schema": 1,
+    "version": "v1.2.0"
+  },
+  "plugin": "ops",
+  "version": "1.0.0"
+}

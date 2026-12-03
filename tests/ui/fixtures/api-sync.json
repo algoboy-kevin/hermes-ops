@@ -1,0 +1,22 @@
+{
+  "account": "",
+  "adapter": "aws",
+  "command": "sync",
+  "findings": [],
+  "max_age": "0",
+  "ok": true,
+  "proposals": [
+    {
+      "card": "gms-storage1-fit",
+      "field": "state",
+      "from": "stopped",
+      "how": "aws ec2 describe-instances",
+      "to": "running"
+    }
+  ],
+  "regions": [
+    "us-east-1"
+  ],
+  "schema": 1,
+  "skipped": []
+}

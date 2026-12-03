@@ -1,27 +1,29 @@
 /*
  * ops — desktop page (plain ESM, loaded uncompiled by Hermes Desktop).
  *
- * One page for the cloud machines you keep: a header band with the title and the plugin version,
- * a Cards row with the one sync (refresh) icon and the blue New instance
- * button, a notes banner holding the fleet estimate, the status chips with their tallies,
- * a funnel filter, and a grid of card tiles — one tile per machine, read-only.
+ * One page for the cloud machines you keep: the header band with the title and the plugin
+ * + james versions, one Cards row with the refresh icon, the status chips james counts, an
+ * adapter funnel, a grid of card tiles, and the status facts james reports — cost per day,
+ * stale and mismatched card paths, findings, derived findings and the next action.
  *
- * Everything comes from the read-only backend at /api/plugins/ops (dashboard/plugin_api.py):
- * `GET /cards` once on open, `GET /cards/{name}` when a tile opens. The page never
- * writes, the agent does, through `hermes ops`.
+ * Everything comes from the read-only backend at /api/plugins/ops
+ * (dashboard/plugin_api.py), which answers with `james --json` envelopes verbatim:
+ * `GET /info` once for the versions, `GET /status` and `GET /cards` on open and on refresh,
+ * `GET /card/{id}` when a tile opens. The page writes nothing and derives nothing: a cost,
+ * a path, a state or a finding is printed as james sent it. There is no mount model, no
+ * incarnation, no liveness verdict, no drift row, no sync age and no untracked list,
+ * because james does not emit them.
  *
- * Shape (S5 section 1):
- *   [ <server> Ops  v0.1.0 ]
- *   [ Cards 7                                              <sync> [+ New instance] ]
- *   [ You don't run the cards ... fleet $3.38/day (estimate) | 1 unpriced   Got it     ]
- *   [ All 7 | Drafted 1 | Running 4 | Stopped 1 | Destroyed 1 ]   [funnel]
- *   [ tile ][ tile ][ tile ] ...
+ * Shape (§2.2 of the OPS-37 architecture):
+ *   [ <server> Ops  v1.0.0  james v1.2.0 · schema 1 ]
+ *   [ Cards 2                                             <refresh> ]
+ *   [ All · 2 | Running · 1 | Stopped · 1 ]                   [funnel]
+ *   [ tile ][ tile ] ...
+ *   [ Next ][ Cost per day ][ Stale ][ Mismatches ][ Findings ][ Derived findings ]
  *
  * The `core` section below is the pure half: no React, no SDK, no fetch, no DOM and no
  * clock (every `now` is a parameter). tests/ui/core.test.mjs cuts it out and pins it;
- * tests/test_desktop_assets.py guards the shape of this file. OPS-14 part B replaces
- * the placeholder plugin object at the bottom with the page components, and OPS-15 adds
- * the card dialog.
+ * tests/test_desktop_assets.py guards the shape of this file.
  */
 
 import { createElement as h, useCallback, useEffect, useState } from "react"
@@ -37,7 +39,6 @@ import {
   EmptyState,
   ErrorState,
   Loader,
-  MessageTextContent,
   PALETTE_AREA,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
@@ -53,13 +54,10 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "0.2.0"
+const VERSION = "1.0.0"
 
-//: lifecycle order — the status chips render in this order
-const STATES = ["drafted", "running", "stopped", "destroyed"]
-//: attention order — the sort under `All`: what needs a look first
-const ATTENTION = ["running", "stopped", "drafted", "destroyed"]
-
+//: presentation only: james owns the state vocabulary (`status.counts[].state`), so this
+//: map is an accent lookup, never a list of states. An unknown state renders neutral grey.
 const STATE_COLOR = {
   running: "#3fb950",
   stopped: "#d29922",
@@ -67,199 +65,144 @@ const STATE_COLOR = {
   destroyed: "#b85c5c"
 }
 
-/** A state's accent colour; anything unknown falls back to the drafted grey. */
+/** A state's accent colour; anything this map does not know falls back to grey. */
 function stateColor(state) {
   return STATE_COLOR[state] || "#8b949e"
 }
 
-/** "running" reads as "Running" on a chip; nothing at all reads as "Unknown". */
+/** "running" reads as "Running" on a chip. Nothing at all reads as nothing: a state
+ *  james did not send is omitted, never replaced with an invented word. */
 function stateLabel(state) {
-  if (state === null || state === undefined || state === "") return "Unknown"
-  const text = String(state)
-  return text.charAt(0).toUpperCase() + text.slice(1)
+  if (state === null || state === undefined || state === "") return ""
+  const words = String(state)
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** Attention order, then name ascending; unknown states last. Returns a new array. */
-function sortCards(cards) {
-  const rank = new Map(ATTENTION.map((state, index) => [state, index]))
-  const unknown = rank.size
-  return (cards || []).slice().sort((left, right) => {
-    const leftRank = rank.has(left.state) ? rank.get(left.state) : unknown
-    const rightRank = rank.has(right.state) ? rank.get(right.state) : unknown
-    if (leftRank !== rightRank) return leftRank - rightRank
-    if (left.name < right.name) return -1
-    if (left.name > right.name) return 1
-    return 0
-  })
+/** james' `status.counts[]` in the order james sent it: `[{state, count}]`, untouched. */
+function countRows(status) {
+  const rows = status && Array.isArray(status.counts) ? status.counts : []
+  return rows
+    .filter((row) => row && typeof row.state === "string" && row.state)
+    .map((row) => ({ state: row.state, count: row.count }))
 }
 
-/** {all, drafted, running, stopped, destroyed} for the chips: zeros kept. */
-function tallies(cards) {
-  const counted = { all: 0, drafted: 0, running: 0, stopped: 0, destroyed: 0 }
+/** The one fleet number the header and the `All` chip show: `status.total`, never
+ *  `len(cards)`. `null` when james omitted it, so the page can omit the count too. */
+function totalOf(status) {
+  if (!status || status.total === null || status.total === undefined) return null
+  const total = Number(status.total)
+  return Number.isFinite(total) ? total : null
+}
+
+/** The adapter filter's options: the distinct `list.cards[].adapter` values, in payload
+ *  order. No hard-coded vocabulary — a new adapter appears by itself. */
+function adapterOptions(cards) {
+  const seen = []
   for (const card of cards || []) {
-    counted.all += 1
-    if (STATES.indexOf(card.state) !== -1) counted[card.state] += 1
+    const adapter = card && card.adapter
+    if (typeof adapter === "string" && adapter && seen.indexOf(adapter) === -1) seen.push(adapter)
   }
-  return counted
+  return seen
 }
 
-/** True when at least one product's observed tag differs from its declared tag. */
-function hasMismatch(card) {
-  return Boolean(card && Array.isArray(card.mismatch) && card.mismatch.length > 0)
-}
-
-/**
- * The visible cards: the tab (a state, or "all"/"" for every state) AND every other
- * active condition. Returns a new array; a missing `filters` filters nothing.
- */
+/** The visible cards: the state tab AND the adapter, both an equality test on the same
+ *  payload field. Returns a new array; a missing `filters` filters nothing. */
 function filterCards(cards, filters) {
   const options = filters || {}
   const tab = options.tab && options.tab !== "all" ? options.tab : ""
-  const type = options.type || ""
+  const adapter = options.adapter || ""
   return (cards || []).filter((card) => {
+    if (!card) return false
     if (tab && card.state !== tab) return false
-    if (type && card.type !== type) return false
-    if (options.staleOnly && !card.stale) return false
-    if (options.mismatchOnly && !hasMismatch(card)) return false
-    if (options.throwawayOnly && card.keep !== "throwaway") return false
-    if (options.driftOnly && (card.drift === null || card.drift === undefined)) return false
+    if (adapter && card.adapter !== adapter) return false
     return true
   })
 }
 
-/** How many filters are on (the dot on the funnel): the tab is not one of them. */
+/** How many funnel filters are on (the dot on the funnel): the tab is not one of them. */
 function activeFilterCount(filters) {
-  const options = filters || {}
-  let count = 0
-  if (options.type) count += 1
-  if (options.staleOnly) count += 1
-  if (options.mismatchOnly) count += 1
-  if (options.throwawayOnly) count += 1
-  if (options.driftOnly) count += 1
-  return count
+  return filters && filters.adapter ? 1 : 0
 }
 
-/** "never", "just now", "42m", "3h", "2d" — coarse, for a chip. */
-function formatAge(seconds) {
-  if (seconds === null || seconds === undefined) return "never"
-  const value = Number(seconds)
-  if (!Number.isFinite(value)) return "never"
-  if (value < 60) return "just now"
-  if (value < 3600) return Math.floor(value / 60) + "m"
-  if (value < 86400) return Math.floor(value / 3600) + "h"
-  return Math.floor(value / 86400) + "d"
+/** james' `cost_per_day` as text: the string it sent, `?` kept as `?` (the pinned
+ *  unpriced value), and nothing at all when the field is missing. No arithmetic. */
+function dayCost(value) {
+  if (value === null || value === undefined || value === "") return ""
+  const text = String(value)
+  return text === "?" ? "?" : text + "/day"
 }
 
-/** The observation chip: muted when fresh, amber when stale or never observed. */
-function observedChip(card) {
-  const current = card || {}
-  const stamp = current.last_observed_at
-  const age = current.observed_age_s
-  if (!stamp || age === null || age === undefined) return { text: "never", tone: "warn" }
-  if (current.stale) return { text: "STALE " + formatAge(age), tone: "warn" }
-  const text = formatAge(age)
-  return { text: text === "just now" ? "observed just now" : "observed " + text + " ago", tone: "muted" }
+/** A james array field, or none: a `null` array renders as "none", never as a row. */
+function asRows(value) {
+  return Array.isArray(value) ? value : []
 }
 
-/** The $/day chip: "?" when the state has no stored rate, with a title saying why. */
-function dollarChip(card) {
-  const current = card || {}
-  const value = current.dollars_per_day
-  if (value === null || value === undefined) {
+/** The backend's error code, when it sent one (james_missing, store_unavailable, ...). */
+function errorCode(error) {
+  if (!error) return ""
+  if (error.body && typeof error.body === "object" && error.body.code) return String(error.body.code)
+  return error.code ? String(error.code) : ""
+}
+
+/** The server's message, whatever shape the host's rest() rejected with. */
+function errorMessage(error) {
+  if (!error) return "The backend rejected that request."
+  if (typeof error === "string") return error
+  if (error.body && typeof error.body === "object" && error.body.error) return String(error.body.error)
+  if (typeof error.message === "string" && error.message.trim()) return error.message
+  if (error.error) return String(error.error)
+  return String(error)
+}
+
+/** The API's `fix` hint, verbatim when present. */
+function errorFix(error) {
+  return error && error.body && typeof error.body === "object" && error.body.fix
+    ? String(error.body.fix)
+    : ""
+}
+
+/** The stable page states of §4: a title for the condition and the fix james named.
+ *  `store_unavailable` is a fixed sentence — the page never echoes a filesystem path. */
+function errorText(code, message, fix) {
+  if (code === "james_missing") {
     return {
-      text: "?",
-      title: "No rate stored for this state. The agent writes rates with hermes ops set."
+      title: "james is not installed",
+      description: "Install james v1.2.0, then reopen this page."
     }
   }
-  const title = "Estimate from stored rates" +
-    (current.rate_source ? " (source: " + current.rate_source + ")" : "")
-  return { text: "$" + Number(value).toFixed(2) + "/day", title }
-}
-
-/**
- * Up to `max` mount chips: one per product (ascending), the observed tag when the
- * product was observed, else the declared one marked "(declared)". `more` is the rest.
- */
-function mountChips(card, max = 2) {
-  const rows = (card && card.mounts) || []
-  const chosen = new Map()
-  for (const row of rows) {
-    if (!row || !row.product) continue
-    if (row.source === "observed") chosen.set(row.product, row)
-    else if (!chosen.has(row.product)) chosen.set(row.product, row)
+  if (code === "store_unavailable") {
+    return {
+      title: "The james store is not readable",
+      description: "Run `james init --yes` in a terminal, then reopen this page."
+    }
   }
-  const labels = Array.from(chosen.keys()).sort().map((product) => {
-    const row = chosen.get(product)
-    return product + "@" + row.build_tag + (row.source === "observed" ? "" : "(declared)")
-  })
-  return { shown: labels.slice(0, max), more: Math.max(0, labels.length - max) }
-}
-
-/** The keep marker: a pin for keep, a clock for throwaway, nothing for neither. */
-function keepIcon(card) {
-  if (!card) return null
-  if (card.keep === "keep") return "pin"
-  if (card.keep === "throwaway") return "clock"
-  return null
-}
-
-/** The header band's fleet line: one part per fact that applies (S5 section 1). */
-function fleetParts(summary) {
-  const current = summary || {}
-  const parts = [
-    "fleet $" + Number(current.fleet_dollars_per_day || 0).toFixed(2) + "/day (estimate)"
-  ]
-  if (current.unpriced > 0) parts.push(current.unpriced + " unpriced")
-  if (current.stale > 0) parts.push(current.stale + " stale")
-  return parts
-}
-
-/** Everything one tile draws, derived from the list payload alone. */
-function tileModel(card) {
-  const state = card.state
-  return {
-    name: card.name,
-    accountRegion: card.account + "/" + card.region,
-    state,
-    color: stateColor(state),
-    type: card.type,
-    keepIcon: keepIcon(card),
-    purpose: card.purpose || "",
-    dollar: dollarChip(card),
-    mounts: mountChips(card),
-    observed: observedChip(card),
-    mismatch: hasMismatch(card),
-    drift: card.drift !== null && card.drift !== undefined,
-    dead: card.liveness === "dead",
-    dimmed: state === "destroyed"
+  if (code === "schema_too_new") {
+    return {
+      title: "This store uses a newer james schema",
+      description: "Update james before reading it — nothing has been changed."
+    }
   }
+  const detail = String(message || "The backend rejected that request.")
+  const suffix = fix ? " Fix: " + fix : ""
+  if (code === "unresolved_ref") {
+    return { title: "That card is not in the store", description: detail + suffix }
+  }
+  return { title: "The cards could not be loaded", description: detail + suffix }
 }
 
-/**
- * The reserved (disabled) controls, defined once (S5 section 4): enabling one later is
- * a one-line change tied to the requirement it serves. Frozen: nothing may add to it
- * by accident.
- */
-const RESERVED = Object.freeze({
-  dialog: Object.freeze([
-    Object.freeze({ id: "sync", label: "Sync", icon: "sync", requirement: "R6" }),
-    Object.freeze({ id: "check", label: "Check", icon: "pulse", requirement: "R11" }),
-    Object.freeze({ id: "ssh", label: "SSH", icon: "terminal", requirement: "R14" }),
-    Object.freeze({ id: "tunnel", label: "Tunnel", icon: "plug", requirement: "R14" }),
-    Object.freeze({ id: "start", label: "Start", icon: "play", requirement: "R15" }),
-    Object.freeze({ id: "stop", label: "Stop", icon: "debug-stop", requirement: "R15" })
-  ])
-})
+/** The two versions, each from its own field: `info.version` is the plugin's string
+ *  (plugin.yaml) and `info.james.version` is james' own, verbatim. Never `info.version.version`. */
+function versionLabels(info) {
+  const payload = info || {}
+  const plugin = typeof payload.version === "string" && payload.version ? payload.version : VERSION
+  const james = payload.james && typeof payload.james.version === "string" ? payload.james.version : ""
+  const schema = payload.james && payload.james.schema !== null && payload.james.schema !== undefined
+    ? String(payload.james.schema)
+    : ""
+  return { plugin: "v" + plugin, james, schema }
+}
 
-const RESERVED_TOOLTIP = "Available in v0.2.0"
-const RESERVED_BADGE = "v0.2.0"
-
-/** S5 section 1: the sentence under the "No cards yet" title when the store holds no card.
- *  Plain text: the empty-state frame does not render markdown, so no backticks. */
-const EMPTY_TEXT = "The agent creates them with: hermes ops add <name>" +
-  " --type ec2|droplet --account <profile> --region <region> (skill: using-ops)."
-
-//: refetch on focus once the data is older than this (S5 section 5); no timers
+//: refetch on focus once the data is older than this (§7.1); no timers
 const STALE_REFETCH_MS = 30000
 
 /** Whether a focus refetch is due: never loaded, or loaded more than `afterMs` ago. */
@@ -270,446 +213,352 @@ function shouldRefetch(loadedAtMs, nowMs, afterMs = STALE_REFETCH_MS) {
 
 const initialNav = Object.freeze({
   tab: "all",
-  filters: Object.freeze({ type: "", staleOnly: false, mismatchOnly: false,
-    driftOnly: false, throwawayOnly: false }),
+  filters: Object.freeze({ adapter: "" }),
   selected: null
 })
 
-const NAV_KEYS = ["staleOnly", "mismatchOnly", "driftOnly", "throwawayOnly"]
-const FILTER_TYPES = ["", "ec2", "droplet"]
-
-/** The page's nav state: tab, funnel filters and the open card. Never mutates. */
+/** The page's nav state: the state tab, the adapter funnel and the open card. Never mutates. */
 function navReducer(state, action) {
   const current = state || initialNav
   const next = action || {}
   switch (next.type) {
     case "setTab":
-      if (["all"].concat(STATES).indexOf(next.tab) === -1) return state
+      if (typeof next.tab !== "string" || !next.tab) return state
       return { ...current, tab: next.tab }
-    case "setType":
-      if (FILTER_TYPES.indexOf(next.value) === -1) return state
-      return { ...current, filters: { ...current.filters, type: next.value } }
-    case "toggle":
-      if (NAV_KEYS.indexOf(next.key) === -1) return state
-      return { ...current, filters: { ...current.filters, [next.key]: !current.filters[next.key] } }
+    case "setAdapter":
+      if (typeof next.value !== "string") return state
+      return { ...current, filters: { ...current.filters, adapter: next.value } }
     case "clearFilters":
-      return {
-        ...current,
-        filters: { type: "", staleOnly: false, mismatchOnly: false,
-          driftOnly: false, throwawayOnly: false }
-      }
+      return { ...current, filters: { adapter: "" } }
     case "select":
-      return { ...current, selected: next.name }
+      if (!next.id) return state
+      return { ...current, selected: next.id }
     case "close":
       return { ...current, selected: null }
     default:
-      return state
+      return current
   }
 }
 
-/** Whatever the host threw, as a sentence: its message, a plain string, or a fallback. */
-function errorMessage(error) {
-  if (error && typeof error.message === "string") return error.message
-  if (typeof error === "string") return error
-  return "Request failed"
-}
-
+const statusPath = "/status"
 const cardsPath = "/cards"
+const infoPath = "/info"
 
-/** `/cards/{name}`, the name encoded so a slash or a space cannot rewrite the route. */
-function cardPath(name) {
-  return "/cards/" + encodeURIComponent(name)
+/** `/card/{id}`, the id encoded so a stray character cannot rewrite the route. */
+function cardPath(id) {
+  return "/card/" + encodeURIComponent(id)
 }
+
+/** S4 §4: an empty store is an instruction, not a placeholder row. james owns the write. */
+const EMPTY_TEXT = "The store holds no card yet. Create one in a terminal: james new <name>," +
+  " then refresh this page."
 
 export const core = {
   ROUTE,
   PLUGIN_ID,
   VERSION,
-  STATES,
-  ATTENTION,
   STATE_COLOR,
   stateColor,
   stateLabel,
-  sortCards,
-  tallies,
+  countRows,
+  totalOf,
+  adapterOptions,
   filterCards,
   activeFilterCount,
-  formatAge,
-  observedChip,
-  dollarChip,
-  mountChips,
-  hasMismatch,
-  keepIcon,
-  fleetParts,
-  tileModel,
-  RESERVED,
-  RESERVED_TOOLTIP,
-  RESERVED_BADGE,
-  EMPTY_TEXT,
+  dayCost,
+  asRows,
+  errorCode,
+  errorMessage,
+  errorFix,
+  errorText,
+  versionLabels,
   STALE_REFETCH_MS,
   shouldRefetch,
   initialNav,
   navReducer,
-  errorMessage,
+  statusPath,
   cardsPath,
-  cardPath
+  infoPath,
+  cardPath,
+  EMPTY_TEXT
 }
 // ===== end core =====
 
 // ===== dialog model (pure, exported for tests) =====
-/* The card dialog's pure half (S5 section 3): every string the dialog shows, derived from
- * one `GET /cards/{name}` payload. Self-contained like the core above — no React, no SDK,
- * no fetch, no DOM, no clock (`now` is a parameter) — and the `dialogModel` export is its
- * last statement, so tests/ui/dialog.test.mjs can cut it out and pin it. */
+/* The page's pure render model: every string the card dialog and the findings strips show,
+ * read from one james payload. Self-contained like the core above — no React, no SDK, no
+ * fetch, no DOM and no clock — and the `dialogModel` export is its last statement, so
+ * tests/ui/dialog.test.mjs can cut it out and pin it.
+ *
+ * `show.card` keys are capitalised (`ID`, `Name`, `Adapter`, `Declared`, `Observed`,
+ * `Watch`, `ChangeLog`) and are used at exactly those spellings. */
 
-const DASH = "-"
+/** The page's one empty mark: an empty string, null and undefined all read as an em dash. */
+const DASH = "\u2014"
+const NOT_DECLARED = "not declared"
 
-/** The empty sentence of each section (S5 section 3): notes names the command to fill it. */
-const EMPTY = {
-  notes: (name) => "No notes yet. The agent adds them with `hermes ops set " + name + " --notes ...`.",
-  mounts: "No product recorded on this card.",
-  activity: "No activity yet.",
-  actions: "Copies the command: paste it in a terminal. The page never runs one."
-}
-
-/** A read-only page's "-": null, undefined and "" all read as the same empty. */
+/** A value the page prints, with the em dash for james' empty string. */
 function shown(value) {
   if (value === null || value === undefined || value === "") return DASH
   return String(value)
 }
 
-/** "running" reads as "Running", the same capitals the page's chips use. */
-function capitalised(state) {
-  if (state === null || state === undefined || state === "") return "Unknown"
-  const text = String(state)
-  return text.charAt(0).toUpperCase() + text.slice(1)
+/** A value the page prints as sent: no dash, an absent field is simply nothing. */
+function text(value) {
+  return value === null || value === undefined ? "" : String(value)
 }
 
-/** "just now", "12m ago", "3h ago", "2d ago"; a missing or unusable stamp reads "-". */
-function relativeTime(iso, nowMs) {
-  if (iso === null || iso === undefined || iso === "") return DASH
-  const parsed = Date.parse(iso)
-  if (!Number.isFinite(parsed)) return DASH
-  const seconds = Math.floor((nowMs - parsed) / 1000)
-  if (seconds < 60) return "just now"
-  if (seconds < 3600) return Math.floor(seconds / 60) + "m ago"
-  if (seconds < 86400) return Math.floor(seconds / 3600) + "h ago"
-  return Math.floor(seconds / 86400) + "d ago"
+/** Whether a declared field carries a value at all (0 and false are values; "" is not). */
+function present(value) {
+  return value !== null && value !== undefined && value !== ""
 }
 
-/** Observed before declared when one product has both rows. */
-function sourceRank(source) {
-  return source === "observed" ? 0 : 1
+//: the Declared fields of §2.2, in the schema's order, with the label the rail shows
+const DECLARED_FIELDS = [
+  ["Purpose", "Purpose"],
+  ["Notes", "Notes"],
+  ["Keep", "Keep"],
+  ["KeyPointer", "Key pointer"],
+  ["LoginUser", "Login user"],
+  ["Port", "Port"],
+  ["Route", "Route"],
+  ["HourlyRate", "Hourly rate"],
+  ["MonthlyRate", "Monthly rate"],
+  ["RateSource", "Rate source"],
+  ["DesiredBuild", "Desired build"]
+]
+
+/** Declared: the fields james sent a value for, in schema order. `KeyPointer` is a path
+ *  string and stays text — the page never opens it. */
+function declaredRows(card) {
+  const declared = (card && card.Declared) || {}
+  return DECLARED_FIELDS
+    .filter((entry) => present(declared[entry[0]]))
+    .map((entry) => ({ key: entry[0], label: entry[1], value: String(declared[entry[0]]) }))
 }
 
-/** One row per mount: product ascending, then source; a mismatch row carries both tags. */
-function mountRows(card) {
-  const current = card || {}
-  const mounts = Array.isArray(current.mounts) ? current.mounts.slice() : []
-  const flags = Array.isArray(current.mismatch) ? current.mismatch : []
-  const flagOf = new Map(flags
-    .filter((flag) => flag && flag.product)
-    .map((flag) => [flag.product, flag]))
-  mounts.sort((left, right) => {
-    if (left.product < right.product) return -1
-    if (left.product > right.product) return 1
-    return sourceRank(left.source) - sourceRank(right.source)
-  })
-  return mounts.map((row) => {
-    const flag = flagOf.get(row.product) || null
-    return {
-      product: row.product,
-      build_tag: row.build_tag,
-      source: row.source,
-      seen_at: row.seen_at,
-      mismatch: Boolean(flag),
-      tags: flag ? "observed " + flag.observed + " != declared " + flag.declared : ""
-    }
-  })
-}
+//: the Observed fields of §2.2 — every one renders, with the dash when james sent ""
+const OBSERVED_FIELDS = [
+  ["State", "State"],
+  ["Address", "Address"],
+  ["Size", "Size"],
+  ["Specs", "Specs"],
+  ["RunningBuild", "Running build"],
+  ["ProviderID", "Provider id"]
+]
 
-/** The activity rows, in the order the API sent them (newest first). */
-function logRows(log, nowMs) {
-  const rows = Array.isArray(log) ? log : []
-  return rows.map((row) => ({
-    id: row.id,
-    when: relativeTime(row.at, nowMs),
-    at: row.at,
-    kind: row.kind,
-    actor: row.actor,
-    text: shown(row.field) + ": " + shown(row.old) + " -> " + shown(row.new),
-    note: row.note || ""
+/** Observed: the six fields, each as sent. An empty address reads `—`, never a guess. */
+function observedRows(card) {
+  const observed = (card && card.Observed) || {}
+  return OBSERVED_FIELDS.map((entry) => ({
+    key: entry[0],
+    label: entry[1],
+    value: shown(observed[entry[0]])
   }))
 }
 
-/** The line under the activity list when the API holds more rows than it sent. */
-function logFooter(name, shownCount, total) {
-  if (total === null || total === undefined || total <= shownCount) return ""
-  return "Showing the latest " + shownCount + " of " + total + ". Read the rest with: " +
-    "hermes ops log " + name + " --limit " + total
+/** `show.card.ChangeLog[]`: field, verb, how (kept verbatim) and the stamp. Live `At` is
+ *  "" and reads `—`; no age is derived from it. */
+function changeRows(card) {
+  const log = card && Array.isArray(card.ChangeLog) ? card.ChangeLog : []
+  return log.map((row) => ({
+    field: shown(row && row.Field),
+    verb: shown(row && row.Verb),
+    how: shown(row && row.How),
+    at: shown(row && row.At)
+  }))
 }
 
-/** "$1.20/day"; "?" when the state has no stored rate. */
-function money(value) {
-  if (value === null || value === undefined) return "?"
-  return "$" + Number(value).toFixed(2) + "/day"
+/** `findings[]` (status, show or check): the named fields verbatim; a null array is no rows. */
+function findingRows(list) {
+  const rows = Array.isArray(list) ? list : []
+  return rows.map((row) => ({
+    code: text(row && row.code),
+    severity: text(row && row.severity),
+    card: text(row && row.card),
+    field: text(row && row.field),
+    message: text(row && row.message),
+    fix: text(row && row.fix)
+  }))
 }
 
-/** "4", "8192 MB", "40 GB": the number rows of the rail, with their unit. */
-function measured(value, unit) {
-  if (value === null || value === undefined || value === "") return DASH
-  return String(value) + (unit ? " " + unit : "")
-}
-
-/** "user:port"; "-" only when neither side of the login is known. */
-function loginText(card) {
-  const noUser = card.login_user === null || card.login_user === undefined
-  const noPort = card.ssh_port === null || card.ssh_port === undefined
-  if (noUser && noPort) return DASH
-  return (card.login_user || DASH) + ":" + (noPort ? DASH : card.ssh_port)
-}
-
-/** Both stored rates and their source, or "-" when the card has neither. */
-function ratesText(card) {
-  const noRunning = card.running_rate === null || card.running_rate === undefined
-  const noStopped = card.stopped_rate === null || card.stopped_rate === undefined
-  if (noRunning && noStopped) return DASH
-  const source = card.rate_source ? " (" + card.rate_source + ")" : ""
-  return money(card.running_rate) + " running \u00b7 " + money(card.stopped_rate) +
-    " stopped" + source
-}
-
-/** "1 · d-1 · started <iso>"; "0" when the card never had an incarnation. */
-function incarnationText(incarnations) {
-  const rows = Array.isArray(incarnations) ? incarnations : []
-  if (rows.length === 0) return "0"
-  const open = rows.filter((row) => row && (row.ended_at === null || row.ended_at === undefined))
-  const current = open.length ? shown(open[open.length - 1].provider_id) : "none open"
-  const last = rows[rows.length - 1] || {}
-  return rows.length + " \u00b7 " + current + " \u00b7 started " + shown(last.started_at)
-}
-
-/**
- * The metadata rail in S5 section 3's order. `title` is the raw ISO behind a relative time
- * (the tooltip); every other row has "".
- */
-function factRows(detail, nowMs) {
-  const payload = detail || {}
-  const card = payload.card || {}
-  return [
-    { key: "state", label: "State", value: capitalised(card.state), title: "" },
-    { key: "type", label: "Type", value: shown(card.type), title: "" },
-    { key: "account", label: "Account", value: shown(card.account), title: "" },
-    { key: "region", label: "Region", value: shown(card.region), title: "" },
-    { key: "size_slug", label: "Size", value: shown(card.size_slug), title: "" },
-    { key: "cpu_count", label: "CPU", value: measured(card.cpu_count, ""), title: "" },
-    { key: "ram_mb", label: "RAM", value: measured(card.ram_mb, "MB"), title: "" },
-    {
-      key: "storage_gb", label: "Storage (provisioned)",
-      value: measured(card.storage_gb, "GB"), title: ""
-    },
-    { key: "disk_used_gb", label: "Disk used", value: measured(card.disk_used_gb, "GB"), title: "" },
-    { key: "address", label: "Address", value: shown(card.address), title: "" },
-    { key: "route", label: "Route", value: shown(card.route), title: "" },
-    { key: "login", label: "Login", value: loginText(card), title: "" },
-    { key: "key_pointer", label: "Key pointer", value: shown(card.key_pointer), title: "" },
-    { key: "keep", label: "Keep", value: shown(card.keep), title: "" },
-    { key: "rates", label: "Rates", value: ratesText(card), title: "" },
-    { key: "dollars", label: "$/day now", value: money(card.dollars_per_day), title: "" },
-    {
-      key: "observed", label: "Last observed", value: shown(card.observed_text),
-      title: card.last_observed_at || ""
-    },
-    { key: "how", label: "How observed", value: shown(card.last_observed_how), title: "" },
-    {
-      key: "incarnations", label: "Incarnations",
-      value: incarnationText(payload.incarnations), title: ""
-    },
-    {
-      key: "created", label: "Created", value: relativeTime(card.created_at, nowMs),
-      title: card.created_at || ""
-    },
-    {
-      key: "updated", label: "Updated", value: relativeTime(card.updated_at, nowMs),
-      title: card.updated_at || ""
-    }
-  ]
-}
-
-/** The dialog's header name/type and its title row. */
-function dialogTitle(detail) {
+/** The dialog's title row: the card's name, adapter, observed state and cost. */
+function detailTitle(detail) {
   const card = (detail && detail.card) || {}
+  const observed = card.Observed || {}
   return {
-    name: shown(card.name),
-    state: card.state,
-    type: shown(card.type),
-    purpose: card.purpose || ""
+    name: shown(card.Name),
+    adapter: text(card.Adapter),
+    state: text(observed.State),
+    cost: text(detail && detail.cost_per_day)
   }
 }
 
-/** Escape closes the dialog; nothing else does (S5 section 3). */
+/** `show.card.Watch`: live value is null, and the page says "not declared" — it never infers one. */
+function watchText(card) {
+  const watch = card && card.Watch
+  if (!present(watch)) return NOT_DECLARED
+  if (typeof watch === "string") return watch
+  return JSON.stringify(watch)
+}
+
+/** Escape closes the dialog; nothing else does. */
 function isCloseKey(key) {
   return key === "Escape"
 }
 
-/** The notes banner (S5 section 1): what the owner needs to know before reading the page. */
-const BANNER_TEXT = "You don't run the cards. The agent does: it creates and updates them with" +
-  " hermes ops (skill: using-ops), and this page only shows what it recorded. Drafted: planned," +
-  " not seen yet. Running and Stopped: as last observed. Destroyed: kept for history. Costs are" +
-  " estimates from the stored rates."
-
-/** The New instance dialog (S5 section 3b): it teaches the command, it creates nothing. */
-const NEW_INSTANCE = {
-  title: "New instance",
-  intro: "The page does not create cards. Ask the agent, or run this in a terminal:",
-  command: "hermes ops add <name> --type ec2|droplet --account <profile> --region <region>" +
-    " [--purpose \"<text>\"]",
-  hint: "The agent knows this from the using-ops skill. Afterwards hermes ops observe records" +
-    " what the cloud shows."
-}
-
-/** The version chip after the title: `v` + the plugin version. */
-function versionLabel(version) {
-  return "v" + version
-}
-
-/** The Refresh button's own promise: the page re-reads, it never syncs the cloud. */
-const REFRESH_TITLE = "Re-reads the cards (it does not sync the cloud)."
-
-/** The adopt command keeps the literal <name>: the row's tooltip says the owner fills it. */
-const ADOPT_TOOLTIP = "Copies the adopt command. Replace <name> with the card name you choose."
-
-/**
- * "never", "just now", "42m", "3h", "2d" — the same buckets as the core's formatAge, copied
- * here because this section is self-contained (one node test pins the two together).
- */
-function ageText(seconds) {
-  if (seconds === null || seconds === undefined) return "never"
-  const value = Number(seconds)
-  if (!Number.isFinite(value)) return "never"
-  if (value < 60) return "just now"
-  if (value < 3600) return Math.floor(value / 60) + "m"
-  if (value < 86400) return Math.floor(value / 3600) + "h"
-  return Math.floor(value / 86400) + "d"
-}
-
-/**
- * The banner's sync line (R38): `last sync 3h ago`, `last sync just now`, or the command that
- * makes a fresh store sync. `tone` is amber when the store says the sync is stale.
- */
-function syncLine(summary) {
-  const sync = summary ? summary.sync : null
-  const age = sync ? sync.age_s : null
-  if (!sync || age === null || age === undefined || !Number.isFinite(Number(age))) {
-    return { text: "never synced: hermes ops sync", tone: "amber" }
-  }
-  const text = Number(age) < 60 ? "just now" : ageText(age) + " ago"
-  return { text: "last sync " + text, tone: sync.stale ? "amber" : "muted" }
-}
-
-/** What needs a look before the tiles: "2 untracked", "1 drifted"; nothing at zero. */
-function attentionParts(summary) {
-  const current = summary || {}
-  const parts = []
-  if (current.untracked > 0) parts.push(current.untracked + " untracked")
-  if (current.drifted > 0) parts.push(current.drifted + " drifted")
-  return parts
-}
-
-/** "$0.01/day"; the dash when the instance has no stored rate. */
-function untrackedMoney(value) {
-  if (value === null || value === undefined) return DASH
-  return "$" + Number(value).toFixed(2) + "/day"
-}
-
-/**
- * The untracked instances (R38), in the order the API sent them: one row per instance, up to
- * `limit` of them, plus how many sit beyond the fold. No control, just what the API saw.
- */
-function untrackedRows(list, limit = 20) {
-  const rows = Array.isArray(list) ? list : []
-  const max = Number.isFinite(Number(limit)) ? Math.max(0, Number(limit)) : 20
-  const picked = rows.slice(0, max).map((row) => {
-    const id = String(row.provider_id)
-    return {
-      key: id,
-      label: id + "  " + shown(row.provider) + " " + shown(row.account) + "/" + shown(row.region) +
-        "  " + shown(row.size) + "  " + shown(row.state) + "  " + untrackedMoney(row.dollars_per_day),
-      command: "hermes ops adopt " + id + " <name>",
-      title: ADOPT_TOOLTIP
-    }
-  })
-  return { rows: picked, more: Math.max(0, rows.length - picked.length) }
-}
-
-//: The six actions in S5 section 3's order, with the commands key each verb reads. Copied from
-//: the core's RESERVED.dialog (this section may not reference the core's exports).
-const ACTION_BUTTONS = [
-  { id: "sync", label: "Sync", icon: "sync", key: "sync" },
-  { id: "check", label: "Check", icon: "pulse", key: "check" },
-  { id: "ssh", label: "SSH", icon: "terminal", key: "ssh" },
-  { id: "tunnel", label: "Tunnel", icon: "plug", key: "tunnel" },
-  { id: "start", label: "Start", icon: "play", key: "start_plan" },
-  { id: "stop", label: "Stop", icon: "debug-stop", key: "stop_plan" }
-]
-
-const NO_COMMANDS = "not available from this API"
-
-/**
- * The six action buttons (R39): each carries the command the API offers, or the reason the
- * state forbids the verb. A detail from an older API carries no `commands` at all, and then
- * every button reads `not available from this API`.
- */
-function actionButtons(detail) {
-  const payload = detail || {}
-  const commands = payload.commands || null
-  const unavailable = payload.unavailable || {}
-  return ACTION_BUTTONS.map((entry) => {
-    const raw = commands ? commands[entry.key] : null
-    const command = raw === undefined || raw === null || raw === "" ? null : raw
-    const reason = command ? null : (commands ? (unavailable[entry.key] || null) : NO_COMMANDS)
-    return { id: entry.id, label: entry.label, icon: entry.icon, command, reason }
-  })
-}
-
-/** The Refresh tooltip: the page's promise, then the same line the banner shows. */
-function refreshTitle(summary) {
-  if (!summary || summary.sync === undefined) return REFRESH_TITLE
-  return REFRESH_TITLE + " " + syncLine(summary).text
-}
+/** The Refresh button's own promise: the page re-reads james, it never syncs the cloud. */
+const REFRESH_TITLE = "Re-reads /status and /cards from james (it does not sync the cloud)."
 
 export const dialogModel = {
   DASH,
-  EMPTY,
-  relativeTime,
-  mountRows,
-  logRows,
-  logFooter,
-  factRows,
-  dialogTitle,
+  NOT_DECLARED,
+  shown,
+  text,
+  present,
+  DECLARED_FIELDS,
+  declaredRows,
+  OBSERVED_FIELDS,
+  observedRows,
+  changeRows,
+  findingRows,
+  detailTitle,
+  watchText,
   isCloseKey,
-  BANNER_TEXT,
-  NEW_INSTANCE,
-  versionLabel,
-  REFRESH_TITLE,
-  ADOPT_TOOLTIP,
-  ageText,
-  syncLine,
-  attentionParts,
-  untrackedRows,
-  actionButtons,
-  refreshTitle
+  REFRESH_TITLE
 }
 // ===== end dialog model =====
 
-/*
- * The page (OPS-14 part B): header band, one tab strip, the status chips with their tallies,
- * the funnel filter, the tile grid, the empty/error/loading frames and the refresh rules.
- * OPS-15 replaces CardDialog; everything else here is final for v0.1.0.
+// ===== command model (pure, exported for tests) =====
+/* The copy-command contract (§5 of the OPS-37 architecture): exact `james` text built from
+ * named fields of `show.card`. The page copies these strings and nothing else — it never
+ * runs one, never calls james, and never holds a plan id. Billed verbs carry the PLAN step
+ * only; the apply step is prose.
  *
- * Layout-critical values are INLINE (the app serves a precompiled stylesheet); colours read
- * the app CSS variables with the same fallbacks the product page uses; class strings are the
- * ones that already render correctly in the desktop app.
+ * `region`, `account` and the tunnel's local/remote mapping are not card fields, so they
+ * are named as [not in backend] in a note and never invented into a command.
+ *
+ * This section reads `dialogModel` (defined directly above) for the one empty mark and the
+ * one "present" test, so both pure halves agree; tests/ui/commands.test.mjs cuts both
+ * sections out together and pins this output.
+ */
+
+const NOT_IN_BACKEND = "[not in backend]"
+
+//: What every billed verb says about scope: the owner adds it, the card does not know it.
+const SCOPE_NOTE = "region and account are " + NOT_IN_BACKEND +
+  " \u2014 add --region/--account yourself when you run this in the CLI"
+
+//: The tunnel's one honest note: the ports are the owner's, not the card's.
+const TUNNEL_NOTE = "the --local/--remote mapping is " + NOT_IN_BACKEND +
+  " \u2014 supply your own bind and host ports"
+
+//: The apply step is prose on purpose: no copyable string carries `--yes` or a plan id.
+const APPLY_PROSE = "The copy above is the plan step only. Review the plan james prints," +
+  " then apply it in a terminal yourself: james v1.2.0 does not return the plan id to" +
+  " this page, so the page cannot run or approve anything."
+
+const OWNER_TEXT = "\"<owner text>\""
+const OWNER_REASON = "\"<owner reason>\""
+const LOCAL_PLACEHOLDER = "<BIND:PORT:HOST:PORT>"
+
+/** `--flag value` only when the field carries a value; an empty field omits the whole flag. */
+function commandFlag(name, value) {
+  return dialogModel.present(value) ? " " + name + " " + String(value) : ""
+}
+
+/** `--port n` only for a real port: james stores 0 for "not declared", so 0 omits the flag. */
+function portFlag(value) {
+  const port = Number(value)
+  if (!Number.isFinite(port) || port <= 0) return ""
+  return " --port " + String(value)
+}
+
+/** The five templates, in order: start, stop, destroy, ssh, tunnel. Each entry carries the
+ *  exact text, the note the page must show, and whether that text may be copied. */
+function commandTemplates(show) {
+  const card = (show && show.card) || {}
+  const declared = card.Declared || {}
+  const observed = card.Observed || {}
+  const id = dialogModel.shown(card.ID)
+  const address = dialogModel.shown(observed.Address)
+  const hasAddress = dialogModel.present(observed.Address)
+  const hasID = dialogModel.present(card.ID)
+  const missingAddress = hasAddress ? "" : "Observed.Address is empty \u2014 nothing to copy."
+  const access = commandFlag("--user", declared.LoginUser) +
+    portFlag(declared.Port) + commandFlag("--key", declared.KeyPointer)
+
+  return [
+    {
+      key: "start",
+      label: "Start",
+      verb: "start",
+      command: "james start " + id + " --how " + OWNER_TEXT,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "stop",
+      label: "Stop",
+      verb: "stop",
+      command: "james stop " + id + " --reason " + OWNER_REASON,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "destroy",
+      label: "Destroy",
+      verb: "destroy",
+      command: "james destroy " + id + " --reason " + OWNER_REASON,
+      note: SCOPE_NOTE,
+      apply: APPLY_PROSE,
+      copyable: hasID
+    },
+    {
+      key: "ssh",
+      label: "SSH",
+      verb: "ssh",
+      command: "james ssh " + address + access + " --print",
+      note: hasAddress
+        ? "--print prints the connection instead of opening one."
+        : missingAddress,
+      apply: "",
+      copyable: hasAddress
+    },
+    {
+      key: "tunnel",
+      label: "Tunnel",
+      verb: "tunnel",
+      command: "james tunnel " + address + " --local " + LOCAL_PLACEHOLDER + access + " --print",
+      note: hasAddress ? TUNNEL_NOTE : TUNNEL_NOTE + ". " + missingAddress,
+      apply: "",
+      copyable: hasAddress
+    }
+  ]
+}
+
+export const commandModel = {
+  NOT_IN_BACKEND,
+  SCOPE_NOTE,
+  TUNNEL_NOTE,
+  APPLY_PROSE,
+  OWNER_TEXT,
+  OWNER_REASON,
+  LOCAL_PLACEHOLDER,
+  commandFlag,
+  portFlag,
+  templates: commandTemplates
+}
+// ===== end command model =====
+
+/*
+ * The page: header band, one tab strip, the status chips james counts, the adapter funnel,
+ * the tile grid, the status strips and the card dialog. Layout-critical values are INLINE
+ * (the app serves a precompiled stylesheet); colours read the app CSS variables with the
+ * same fallbacks the product page uses; class strings are the ones that already render
+ * correctly in the desktop app.
  */
 
 const chip = (active) =>
@@ -735,7 +584,7 @@ const UI = {
 const trackStyle = { background: "var(--ui-bg-tertiary)" }
 const mutedText = { fontSize: 11.5, color: UI.quaternary }
 const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }
-/** A section heading inside the card dialog: small, quiet, upper-cased. */
+/** A section heading inside the page or the dialog: small, quiet, upper-cased. */
 const sectionLabel = {
   fontSize: 10,
   fontWeight: 600,
@@ -744,35 +593,51 @@ const sectionLabel = {
   color: UI.quaternary
 }
 
-/** What the error frame tells an owner whose plugin just changed (S5 section 5). */
-const RESTART_HINT = "If this page was just updated, quit and reopen Hermes:" +
-  " the plugin API is read at startup."
-
 /**
- * The page header band (S5 section 1): the title and the plugin version chip, nothing else.
- * Contributed to WORKSPACE_PAGE_HEADER_AREA so it rides the app's own header row, which is
- * small and clips text: nothing long lives here (the fleet cost is in the notes banner). The
- * one sync control is the icon left of New instance, so there is no second one up here.
+ * The page header band: the title and the plugin version from `info.version`. Nothing long
+ * lives here — the app's header row is small and clips text — so james' own version is in
+ * the footer at the bottom of the page.
  */
-function HeaderBand() {
+function HeaderBand({ info }) {
+  const labels = core.versionLabels(info)
   return h(Contribute, { area: WORKSPACE_PAGE_HEADER_AREA, id: "ops:header" },
     h("div", { "data-testid": "header-band", className: "flex items-center gap-3" },
       h(Codicon, { name: "server", size: "0.95rem" }),
       h("span", { "data-testid": "header-title", className: "text-xs font-semibold" }, "Ops"),
       h("span", {
         "data-testid": "version-chip",
+        "data-version": labels.plugin,
         style: {
           borderRadius: 999, background: UI.chip, padding: "1px 7px", fontSize: 10.5,
           color: UI.quaternary, whiteSpace: "nowrap"
         }
-      }, dialogModel.versionLabel(core.VERSION))))
+      }, labels.plugin)))
 }
 
 /**
- * The Cards row (S5 section 1): the tab strip on the left; at the right end Refresh, then the
- * blue New instance button, like the kanban board's New task.
+ * The version footer: the plugin's `info.version` beside james' own `info.james.version`
+ * and schema, both verbatim. Until /info answers, only the plugin's declared version shows
+ * — the page never guesses a backend version.
  */
-function CardsRow({ count, summary, onRefresh, onNew }) {
+function VersionFooter({ info }) {
+  const labels = core.versionLabels(info)
+  return h("div", {
+    "data-testid": "version-footer",
+    "data-plugin": labels.plugin,
+    "data-james": labels.james,
+    style: { ...mutedText, padding: "10px 0 2px", whiteSpace: "nowrap" }
+  },
+    "ops " + labels.plugin,
+    labels.james
+      ? "  \u00b7  james " + labels.james + (labels.schema ? " (schema " + labels.schema + ")" : "")
+      : "")
+}
+
+/**
+ * The Cards row: the tab strip on the left, the one refresh icon at the right end. There is
+ * no New button: `james new` is a CLI write, not a page action.
+ */
+function CardsRow({ count, onRefresh }) {
   return h("div", {
     "data-testid": "cards-row",
     style: { display: "flex", alignItems: "center", gap: 8 }
@@ -784,120 +649,25 @@ function CardsRow({ count, summary, onRefresh, onNew }) {
         variant: "ghost",
         "data-testid": "refresh",
         "aria-label": "Refresh",
-        title: dialogModel.refreshTitle(summary),
+        title: dialogModel.REFRESH_TITLE,
         className: "gap-1 text-xs",
         onClick: onRefresh
-      }, h(Codicon, { name: "refresh", size: "0.8rem" })),
-      h(Button, {
-        size: "sm",
-        variant: "default",
-        "data-testid": "new-instance",
-        className: "gap-1.5",
-        onClick: onNew
-      }, h(Codicon, { name: "add", size: "0.8rem" }),
-      h("span", { className: "whitespace-nowrap" }, dialogModel.NEW_INSTANCE.title))))
+      }, h(Codicon, { name: "refresh", size: "0.8rem" }))))
 }
 
 /**
- * The notes banner (S5 section 1): like the kanban board's "You don't run the cards" note.
- * It holds the fleet cost line and, when the payload carries stored-data facts, the sync age
- * with the untracked and drifted counts (R38); `Got it` hides it for the open session
- * (no storage).
- */
-function NotesBanner({ payload, onDismiss }) {
-  const summary = payload && payload.summary ? payload.summary : null
-  const parts = summary ? core.fleetParts(summary) : null
-  // The sync line renders when the payload HAS a sync fact (a fresh store sends it as null,
-  // and says "never synced"); an older payload without the key gets no new line at all.
-  const sync = summary && summary.sync !== undefined ? dialogModel.syncLine(summary) : null
-  const attention = sync ? dialogModel.attentionParts(summary) : []
-  return h("div", {
-    "data-testid": "notes-banner",
-    style: {
-      borderRadius: 8, background: UI.chip, padding: "12px 16px", fontSize: 12.5,
-      lineHeight: 1.55, color: UI.text
-    }
-  },
-    h("div", { "data-testid": "notes-text" }, dialogModel.BANNER_TEXT),
-    parts
-      ? h("div", {
-        "data-testid": "fleet-summary",
-        "data-parts": parts.join(" | "),
-        style: { marginTop: 6, fontWeight: 600, fontVariantNumeric: "tabular-nums" }
-      }, parts.join("  |  "))
-      : null,
-    sync
-      ? h("div", {
-        "data-testid": "sync-summary",
-        style: { marginTop: 4, fontSize: 12, fontVariantNumeric: "tabular-nums" }
-      },
-        h("span", {
-          "data-testid": "sync-age",
-          "data-tone": sync.tone,
-          style: { color: sync.tone === "amber" ? "#d29922" : UI.quaternary }
-        }, sync.text),
-        attention.length
-          ? h("span", {
-            "data-testid": "sync-attention",
-            style: { color: UI.quaternary }
-          }, "  |  " + attention.join("  |  "))
-          : null)
-      : null,
-    h("button", {
-      type: "button",
-      "data-testid": "banner-dismiss",
-      onClick: onDismiss,
-      style: {
-        marginTop: 6, padding: 0, border: 0, background: "transparent", cursor: "pointer",
-        color: UI.tertiary, fontSize: 12.5, textDecoration: "underline"
-      }
-    }, "Got it"))
-}
-
-/**
- * A reserved control (S5 section 4): disabled, badged, tooltipped and inert — no handler of
- * any kind, so nothing can fire from it. OPS-15 reuses it inside the card dialog.
- */
-function ReservedButton({ item }) {
-  const entry = item || {}
-  return h("button", {
-    type: "button",
-    disabled: true,
-    "aria-disabled": "true",
-    title: core.RESERVED_TOOLTIP,
-    "data-testid": "reserved-control",
-    "data-id": entry.id,
-    "data-requirement": entry.requirement,
-    className: "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
-    style: {
-      cursor: "not-allowed",
-      opacity: 0.6,
-      border: "1px dashed var(--ui-stroke-tertiary, var(--border))",
-      background: "transparent",
-      color: UI.tertiary
-    }
-  },
-    h(Codicon, { name: entry.icon, size: "0.8rem" }),
-    h("span", { className: "whitespace-nowrap" }, entry.label || ""),
-    h("span", {
-      "data-testid": "reserved-badge",
-      className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px text-[0.625rem]",
-      style: { color: UI.quaternary }
-    }, core.RESERVED_BADGE))
-}
-
-/**
- * The one-tab strip (S5 section 1): a bare strip like the product page's focus bar — label on
- * the page background, the active label brighter with a 2px underline under the LABEL only,
- * the count quiet and un-underlined, gone at zero. It holds `Cards` alone; later views slot in.
+ * The one-tab strip: a bare strip like the product page's focus bar — the label on the page
+ * background, brighter with a 2px underline, and james' `status.total` beside it. The count
+ * is omitted when james did not send one; it is never `len(cards)`.
  */
 function TabStrip({ count }) {
+  const hasCount = count !== null && count !== undefined
   return h("span", { "data-testid": "tab-strip", role: "group", "aria-label": "views", style: STRIP },
     h("button", {
       type: "button",
       "data-testid": "view-tab",
       "data-view": "cards",
-      "data-count": count,
+      "data-count": hasCount ? count : "",
       "aria-pressed": true,
       className: "flex shrink-0 cursor-default items-baseline gap-1.5 border-0 bg-transparent " +
         "px-0 pb-2 text-[0.8125rem] leading-none text-foreground"
@@ -906,7 +676,7 @@ function TabStrip({ count }) {
         className: "whitespace-nowrap",
         style: { fontWeight: 600, paddingBottom: 5, borderBottom: "2px solid " + UI.quaternary }
       }, "Cards"),
-      count > 0
+      hasCount
         ? h("span", {
           "data-testid": "view-count",
           "data-view": "cards",
@@ -917,48 +687,45 @@ function TabStrip({ count }) {
 }
 
 /**
- * The boxed status chips (S5 section 1): `All` plus one per state in lifecycle order, each with
- * its count from the whole payload — never from the filtered view. A zero-count state chip
- * stays visible and muted.
+ * The boxed status chips: `All · status.total` plus one per `status.counts[]` row, in the
+ * order james sent them, with james' own count. The page has no state vocabulary of its own,
+ * so a state james did not count has no chip and no zero is invented.
  */
-function StatusChips({ counts, tab, onPick }) {
-  const total = counts && Number.isFinite(Number(counts.all)) ? Number(counts.all) : 0
+function StatusChips({ rows, total, tab, onPick }) {
   const allChip = h("button", {
     key: "all",
     type: "button",
     "data-testid": "status-tab",
     "data-tab": "all",
-    "data-count": total,
+    "data-count": total === null ? "" : total,
     "aria-pressed": tab === "all",
     onClick: () => onPick("all"),
     className: chip(tab === "all")
-  }, h("span", { className: "whitespace-nowrap" }, "All \u00b7 " + total))
+  }, h("span", { className: "whitespace-nowrap" },
+    total === null ? "All" : "All \u00b7 " + total))
 
-  const stateChips = core.STATES.map((state) => {
-    const count = Number((counts && counts[state]) || 0)
-    return h("button", {
-      key: state,
-      type: "button",
-      "data-testid": "status-tab",
-      "data-tab": state,
-      "data-count": count,
-      "aria-pressed": tab === state,
-      onClick: () => onPick(state),
-      title: core.stateLabel(state),
-      className: chip(tab === state),
-      style: count === 0 ? { opacity: 0.55 } : undefined
-    }, h("span", { className: "whitespace-nowrap" }, core.stateLabel(state) + " \u00b7 " + count))
-  })
+  const stateChips = rows.map((row) => h("button", {
+    key: row.state,
+    type: "button",
+    "data-testid": "status-tab",
+    "data-tab": row.state,
+    "data-count": row.count,
+    "aria-pressed": tab === row.state,
+    onClick: () => onPick(row.state),
+    title: core.stateLabel(row.state),
+    className: chip(tab === row.state)
+  }, h("span", { className: "whitespace-nowrap" },
+    core.stateLabel(row.state) + " \u00b7 " + row.count)))
 
   return h("span", { className: TRACK, role: "group", "aria-label": "states", style: trackStyle },
     [allChip].concat(stateChips))
 }
 
 /**
- * The funnel (S5 section 1): Type (ec2, droplet) and the three conditions. Picking the active
- * type again clears it; the dot on the icon shows that at least one filter is on.
+ * The funnel: the adapters the payload actually carries. Picking the active adapter again
+ * clears it; the dot on the icon shows that a filter is on.
  */
-function FilterMenu({ filters, onType, onToggle, onClear }) {
+function FilterMenu({ adapters, filters, onAdapter, onClear }) {
   const activeCount = core.activeFilterCount(filters)
   return h(DropdownMenu, null,
     h(DropdownMenuTrigger, { asChild: true },
@@ -981,37 +748,22 @@ function FilterMenu({ filters, onType, onToggle, onClear }) {
 
     h(DropdownMenuContent, { align: "start", className: "min-w-[12rem] p-1" },
       h("div", { className: "px-2 py-1 text-[10px] font-semibold uppercase text-(--ui-text-tertiary)" },
-        "type"),
-      ["ec2", "droplet"].map((value) => {
-        const active = filters.type === value
-        return h(DropdownMenuItem, {
-          key: value,
-          "data-testid": "filter-type",
-          "data-value": value,
-          "data-active": active ? "1" : "0",
-          onClick: () => onType(active ? "" : value),
-          className: cn("flex items-center gap-2 cursor-pointer text-xs py-1.5", active && "font-semibold")
-        },
-          h("span", { className: "flex-1" }, value),
-          active ? h(Codicon, { name: "check", size: "0.8rem" }) : null)
-      }),
-
-      h(DropdownMenuSeparator, null),
-
-      [["staleOnly", "Stale only"], ["mismatchOnly", "Mismatch only"],
-        ["driftOnly", "Drift only"], ["throwawayOnly", "Throwaway only"]].map(([key, label]) => {
-        const active = Boolean(filters[key])
-        return h(DropdownMenuItem, {
-          key,
-          "data-testid": "filter-toggle",
-          "data-key": key,
-          "data-active": active ? "1" : "0",
-          onClick: () => onToggle(key),
-          className: "flex items-center gap-2 cursor-pointer text-xs py-1.5"
-        },
-          h("span", { className: "flex-1" }, label),
-          active ? h(Codicon, { name: "check", size: "0.8rem" }) : null)
-      }),
+        "adapter"),
+      adapters.length === 0
+        ? h("div", { className: "px-2 py-1 text-xs text-muted-foreground" }, "none listed")
+        : adapters.map((value) => {
+          const active = filters.adapter === value
+          return h(DropdownMenuItem, {
+            key: value,
+            "data-testid": "filter-adapter",
+            "data-value": value,
+            "data-active": active ? "1" : "0",
+            onClick: () => onAdapter(active ? "" : value),
+            className: cn("flex items-center gap-2 cursor-pointer text-xs py-1.5", active && "font-semibold")
+          },
+            h("span", { className: "flex-1" }, value),
+            active ? h(Codicon, { name: "check", size: "0.8rem" }) : null)
+        }),
 
       h(DropdownMenuSeparator, null),
 
@@ -1023,187 +775,264 @@ function FilterMenu({ filters, onType, onToggle, onClear }) {
 }
 
 /**
- * One machine (S5 section 2): a single button, accent border in the state colour, dimmed when
- * destroyed. Everything inside comes from core.tileModel, so the tile cannot invent a fact.
+ * One machine: a single button, accent border in the state colour, dimmed when destroyed.
+ * Everything inside is a `list.cards[]` field printed as sent — id, name, adapter, state
+ * and cost_per_day. There is no join to `status.*` and no derived mark.
  */
 function Tile({ card, onSelect }) {
-  const model = core.tileModel(card)
+  const state = card.state
+  const tone = core.stateColor(state)
+  const cost = core.dayCost(card.cost_per_day)
+  const label = core.stateLabel(state)
   return h("button", {
     type: "button",
     "data-testid": "card-tile",
-    "data-name": model.name,
-    "data-state": model.state || "",
-    onClick: () => onSelect(model.name),
+    "data-id": card.id || card.name || "",
+    "data-name": card.name || card.id || "",
+    "data-state": state || "",
+    onClick: () => onSelect(card.id || card.name),
     className: cn(
       "group relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md border",
       "border-(--ui-stroke-tertiary) border-l-2 bg-(--ui-bg-elevated) p-2.5 text-left",
       "transition-colors hover:bg-primary/[0.06]"
     ),
-    style: { borderLeftColor: model.color, opacity: model.dimmed ? 0.55 : 1 }
+    style: { borderLeftColor: tone, opacity: state === "destroyed" ? 0.55 : 1 }
   },
     h("div", { className: "flex items-center gap-2" },
       h("span", {
-        "data-testid": "tile-account-region",
+        "data-testid": "tile-adapter",
         className: "font-mono text-[10px] text-(--ui-text-quaternary)"
-      }, model.accountRegion),
-      h("span", {
-        "data-testid": "tile-state",
-        className: "inline-flex items-center gap-1 rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px " +
-          "text-[0.625rem] font-medium",
-        style: { color: model.color }
-      },
-        h("span", {
-          style: { width: 6, height: 6, borderRadius: 999, background: model.color, display: "inline-block" }
-        }),
-        core.stateLabel(model.state)),
-      h("span", {
-        "data-testid": "tile-type",
-        className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px text-[0.625rem] " +
-          "text-(--ui-text-tertiary)"
-      }, model.type),
-      model.keepIcon
+      }, card.adapter || ""),
+      label
         ? h("span", {
-          "data-testid": "tile-keep",
-          "data-icon": model.keepIcon,
-          className: "ml-auto",
-          style: { color: UI.quaternary, lineHeight: 0 }
-        }, h(Codicon, { name: model.keepIcon, size: "0.75rem" }))
+          "data-testid": "tile-state",
+          className: "inline-flex items-center gap-1 rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px " +
+            "text-[0.625rem] font-medium",
+          style: { color: tone }
+        },
+          h("span", {
+            style: { width: 6, height: 6, borderRadius: 999, background: tone, display: "inline-block" }
+          }),
+          label)
         : null),
 
-    h("div", { "data-testid": "tile-name", className: "line-clamp-1 text-xs font-semibold leading-snug" },
-      model.name),
-
-    model.purpose
-      ? h("div", {
-        "data-testid": "tile-purpose",
-        className: "line-clamp-1 text-[11px] leading-snug text-(--ui-text-tertiary)"
-      }, model.purpose)
-      : null,
+    h("div", {
+      "data-testid": "tile-name",
+      className: "line-clamp-1 text-xs font-semibold leading-snug"
+    }, card.name || card.id || ""),
 
     h("div", { className: "mt-0.5 flex flex-wrap items-center gap-1 text-[0.625rem] text-(--ui-text-tertiary)" },
-      h("span", {
-        "data-testid": "chip-dollar",
-        className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px tabular-nums",
-        title: model.dollar.title
-      }, model.dollar.text),
-      model.mounts.shown.map((label) => h("span", {
-        key: label,
-        "data-testid": "chip-mount",
-        className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px",
-        style: mono
-      }, label)),
-      model.mounts.more > 0
+      cost
         ? h("span", {
-          "data-testid": "chip-more",
-          className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px tabular-nums"
-        }, "+" + model.mounts.more)
-        : null,
-      h("span", {
-        "data-testid": "chip-observed",
-        "data-tone": model.observed.tone,
-        style: { color: model.observed.tone === "warn" ? "#d29922" : UI.quaternary }
-      }, model.observed.text),
-      model.dead
-        ? h("span", { "data-testid": "chip-dead", style: { color: UI.quaternary } }, "dead")
-        : null,
-      model.mismatch
-        ? h("span", { "data-testid": "chip-mismatch", style: { color: "#f85149", fontWeight: 600 } },
-          "MISMATCH")
-        : null,
-      model.drift
-        ? h("span", { "data-testid": "chip-drift", style: { color: "#d29922", fontWeight: 600 } },
-          "DRIFT")
+          "data-testid": "chip-cost",
+          className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px tabular-nums",
+          title: "cost_per_day, as james reports it"
+        }, cost)
         : null))
 }
 
 /**
- * The untracked list (R38): what the cloud holds and the store does not track yet. It sits
- * below the grid and outside the tab and the funnel, because it is a fact about the account,
- * not about the Cards view. Its one control copies the adopt command through the shared
- * copyText; nothing here asks the API anything.
+ * james' cost rows: `status.costs[].card` is a card PATH, printed verbatim and never joined
+ * to a tile. `per_day` is the string james sent (`?` stays `?`); a row's finding is its own
+ * code, printed beside it.
  */
-function UntrackedSection({ list }) {
-  const { rows, more } = dialogModel.untrackedRows(list)
-  const [copied, setCopied] = useState("")
-  const total = Array.isArray(list) ? list.length : 0
-  return h("div", {
-    "data-testid": "untracked-section",
-    style: { marginTop: 16, display: "flex", flexDirection: "column", gap: 2 }
-  },
-    h("div", { "data-testid": "untracked-label", style: { ...sectionLabel, marginBottom: 2 } },
-      "Untracked (" + total + ")"),
-    rows.map((row) => h("div", {
-      key: row.key,
-      "data-testid": "untracked-row",
-      "data-key": row.key,
-      style: {
-        display: "flex", alignItems: "center", gap: 8, padding: "3px 0",
-        borderTop: "1px solid " + UI.stroke
-      }
-    },
-      h("span", {
-        "data-testid": "untracked-row-label",
+function CostStrip({ costs }) {
+  const rows = core.asRows(costs)
+  return h("div", { "data-testid": "cost-strip", style: { display: "flex", flexDirection: "column", gap: 2 } },
+    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Cost per day"),
+    rows.length
+      ? rows.map((row, index) => h("div", {
+        key: text(row && row.card) + ":" + index,
+        "data-testid": "cost-row",
+        "data-card": text(row && row.card),
         style: {
-          ...mono, fontSize: 11, flex: 1, minWidth: 0, wordBreak: "break-word", color: UI.text
+          display: "flex", alignItems: "center", gap: 8, padding: "3px 0",
+          borderTop: "1px solid " + UI.stroke
         }
-      }, row.label),
-      h("button", {
-        type: "button",
-        "data-testid": "untracked-copy",
-        "data-key": row.key,
-        "aria-label": "copy adopt command",
-        title: row.title,
-        onClick: () => setCopied(copyText(row.command) ? row.key : ""),
+      },
+        h("span", {
+          "data-testid": "cost-card",
+          style: { ...mono, fontSize: 11, flex: 1, minWidth: 0, wordBreak: "break-word", color: UI.text }
+        }, text(row && row.card)),
+        h("span", {
+          "data-testid": "cost-value",
+          style: { ...mono, fontSize: 11.5, fontVariantNumeric: "tabular-nums", color: UI.text }
+        }, core.dayCost(row && row.per_day) || "\u2014"),
+        row && row.finding && row.finding.code
+          ? h("span", {
+            "data-testid": "cost-finding",
+            title: text(row.finding.message),
+            style: { fontSize: 10.5, color: "#d29922", whiteSpace: "nowrap" }
+          }, text(row.finding.code))
+          : null))
+      : h("div", { style: mutedText }, "none"))
+}
+
+/** `status.stale[]` / `status.mismatches[]`: the card paths james named, verbatim, or "none". */
+function PathList({ label, paths, testid }) {
+  const rows = core.asRows(paths)
+  return h("div", { "data-testid": testid, "data-count": rows.length, style: { display: "flex", flexDirection: "column", gap: 2 } },
+    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, label),
+    rows.length
+      ? rows.map((path, index) => h("div", {
+        key: text(path) + ":" + index,
+        "data-testid": testid + "-row",
+        style: { ...mono, fontSize: 11, padding: "3px 0", borderTop: "1px solid " + UI.stroke, color: UI.text }
+      }, text(path)))
+      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
+}
+
+/**
+ * `findings[]` from /status, /card/{id} or /check: every named field printed as james sent
+ * it. `valueLabel` is set for the derived rows, whose value is honestly UNKNOWN — the row
+ * itself is not in the backend.
+ */
+function FindingList({ label, findings, testid, valueLabel }) {
+  const rows = dialogModel.findingRows(findings)
+  return h("div", { "data-testid": testid, "data-count": rows.length },
+    h("div", { style: { ...sectionLabel, margin: "0 0 2px" } }, label),
+    rows.length
+      ? rows.map((row, index) => h("div", {
+        key: row.code + ":" + index,
+        "data-testid": testid + "-row",
+        "data-code": row.code,
         style: {
-          display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
-          borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
+          display: "flex", flexDirection: "column", gap: 2, padding: "5px 0",
+          borderTop: "1px solid " + UI.stroke
         }
-      }, h(Codicon, { name: copied === row.key ? "check" : "copy", size: "0.8rem" })))),
-    more > 0
-      ? h("div", { "data-testid": "untracked-more", style: { ...mutedText, marginTop: 2 } },
-        "+" + more + " more: hermes ops sync")
+      },
+        h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+          h("span", { style: { ...mono, fontSize: 11, fontWeight: 600, color: UI.text } },
+            row.code || "finding"),
+          row.severity
+            ? h("span", {
+              style: { borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10, color: UI.tertiary }
+            }, row.severity)
+            : null,
+          valueLabel
+            ? h("span", {
+              "data-testid": testid + "-value",
+              title: row.field ? "field: " + row.field : "",
+              style: { ...mono, fontSize: 10.5, color: "#d29922" }
+            }, valueLabel)
+            : null,
+          row.field
+            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.field)
+            : null,
+          row.card
+            ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.card)
+            : null),
+        row.message
+          ? h("div", { "data-testid": testid + "-message", style: { fontSize: 11.5, color: UI.text } }, row.message)
+          : null,
+        row.fix
+          ? h("div", { "data-testid": testid + "-fix", style: mutedText }, "fix: " + row.fix)
+          : null))
+      : h("div", { "data-testid": testid + "-none", style: mutedText }, "none"))
+}
+
+/** `status.next.{code,reason,files[],steps[]}` verbatim: the page does not choose work. */
+function NextAction({ next }) {
+  const payload = next || {}
+  const files = core.asRows(payload.files)
+  const steps = core.asRows(payload.steps)
+  return h("div", { "data-testid": "next-action", "data-code": dialogModel.text(payload.code) },
+    h("div", { style: { ...sectionLabel, marginBottom: 2 } }, "Next"),
+    h("div", { "data-testid": "next-code", style: { ...mono, fontSize: 11.5, fontWeight: 600, color: UI.text } },
+      dialogModel.text(payload.code) || "none"),
+    payload.reason
+      ? h("div", { "data-testid": "next-reason", style: { fontSize: 11.5, color: UI.text, marginTop: 2 } },
+        dialogModel.text(payload.reason))
+      : null,
+    files.length
+      ? h("div", { "data-testid": "next-files", style: { ...mono, fontSize: 10.5, color: UI.quaternary, marginTop: 2 } },
+        files.join(", "))
+      : null,
+    steps.length
+      ? h("ol", { "data-testid": "next-steps", style: { margin: "4px 0 0", paddingLeft: 16, fontSize: 11.5, color: UI.text } },
+        steps.map((step, index) => h("li", { key: index }, dialogModel.text(step))))
       : null)
 }
 
 /**
- * The card dialog (S5 section 3): the card on the left — title, notes, mounts, activity —
- * and its facts, edit command and the six copy-command actions on the right, read-only. It
- * reads ONE `GET /cards/{name}`; a Copy button is the only other side effect.
- *
- * Geometry follows the product page's DocModal; every string comes from `dialogModel`
- * above, so the dialog cannot invent a fact.
+ * The five copy controls: one row per template, the exact text in mono, and a Copy button
+ * that writes THAT string through the page's one clipboard seam. Nothing here runs james.
+ * A template whose fields are missing says why in its note and cannot be copied.
  */
-function CardDialog({ ctx, name, onClose }) {
-  const [detail, setDetail] = useState(null)
-  const [error, setError] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
-  const [copiedAction, setCopiedAction] = useState("")
-  const command = (detail && detail.command) || ""
+function CommandPanel({ commands, onCopy, copied, copyOk }) {
+  return h("div", { "data-testid": "command-panel" },
+    h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } }, "Commands"),
+    h("div", { style: { ...mutedText, marginBottom: 4 } },
+      "Plan steps only: the page copies text, it never runs a james verb."),
+    commands.map((entry) => h("div", {
+      key: entry.key,
+      "data-testid": "command-" + entry.key,
+      "data-verb": entry.verb,
+      "data-copyable": entry.copyable ? "1" : "0",
+      style: { padding: "6px 0", borderTop: "1px solid " + UI.stroke }
+    },
+      h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+        h("span", { style: sectionLabel }, entry.label),
+        h("button", {
+          type: "button",
+          "data-testid": "copy-" + entry.key,
+          "data-copyable": entry.copyable ? "1" : "0",
+          disabled: !entry.copyable,
+          "aria-label": "Copy the " + entry.label + " command",
+          title: entry.copyable ? "Copies this text; nothing runs." : entry.note,
+          onClick: entry.copyable ? () => onCopy(entry) : undefined,
+          style: {
+            marginLeft: "auto", borderRadius: 4, border: "1px solid " + UI.stroke,
+            background: UI.chip, padding: "1px 8px", fontSize: 10.5,
+            color: entry.copyable ? UI.text : UI.quaternary,
+            cursor: entry.copyable ? "pointer" : "not-allowed"
+          }
+        }, copied === entry.key ? (copyOk ? "Copied" : "Copy failed") : "Copy")),
+      h("div", {
+        "data-testid": "command-text-" + entry.key,
+        style: { ...mono, fontSize: 11, color: UI.text, marginTop: 3, wordBreak: "break-all" }
+      }, entry.command),
+      entry.note
+        ? h("div", { "data-testid": "command-note-" + entry.key, style: { ...mutedText, marginTop: 2 } },
+          entry.note)
+        : null,
+      entry.apply
+        ? h("div", { "data-testid": "command-apply-" + entry.key, style: { ...mutedText, marginTop: 2 } },
+          entry.apply)
+        : null))
+  )
+}
 
-  // One GET per (ctx, name). `alive` is false once this run is over, so a late answer for
-  // a previous name — or one that lands after unmount — cannot touch the dialog.
+/**
+ * The card dialog: one `GET /card/{id}` and nothing else. The left column carries the
+ * card's own text (declared, observed, change log, findings, body); the right rail carries
+ * the facts. Every card string comes from `dialogModel` and every command text from
+ * `commandModel`, so the dialog cannot invent either.
+ */
+function CardDialog({ ctx, id, onClose }) {
+  const [detail, setDetail] = useState(null)
+  const [error, setError] = useState(null)
+  const [loading, setLoading] = useState(true)
+  // Which copy control was last used, and whether its write went through. It is stamped
+  // with the card id, so opening another card cannot inherit a stale "Copied" label. No
+  // command is ever executed: `copyText` is the only effect the dialog's commands can have.
+  const [copyState, setCopyState] = useState({ id: "", key: "", ok: false })
+
+  // One GET per (ctx, id). `alive` is false once this run is over, so a late answer for a
+  // previous id — or one that lands after unmount — cannot touch the dialog.
   useEffect(() => {
     let alive = true
     setDetail(null)
-    setError("")
+    setError(null)
     setLoading(true)
-    Promise.resolve(ctx.rest(core.cardPath(name)))
-      .then((payload) => {
-        if (!alive) return
-        setDetail(payload || null)
-      })
-      .catch((problem) => {
-        if (!alive) return
-        setError(core.errorMessage(problem))
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
+    Promise.resolve(ctx.rest(core.cardPath(id)))
+      .then((payload) => { if (alive) setDetail(payload || null) })
+      .catch((problem) => { if (alive) setError(problem || new Error("Request failed")) })
+      .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [ctx, name])
+  }, [ctx, id])
 
-  // Escape closes it (S5 section 3); the listener leaves with the component.
+  // Escape closes it; the listener leaves with the component.
   useEffect(() => {
     if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
     const onKey = (event) => { if (dialogModel.isCloseKey(event.key)) onClose() }
@@ -1211,18 +1040,20 @@ function CardDialog({ ctx, name, onClose }) {
     return () => { window.removeEventListener("keydown", onKey) }
   }, [onClose])
 
-  // The clipboard write lives in the one shared copyText (S5 sections 3 and 3b).
-  const copy = () => {
-    setCopied(copyText(command))
+  const card = detail && detail.card ? detail.card : null
+  const title = dialogModel.detailTitle(detail)
+  const declared = dialogModel.declaredRows(card)
+  const observed = dialogModel.observedRows(card)
+  const changes = dialogModel.changeRows(card)
+  const findings = dialogModel.findingRows(detail && detail.findings)
+  const tone = core.stateColor(title.state)
+  const cost = core.dayCost(title.cost)
+  const commands = commandModel.templates(detail)
+  const copied = copyState.id === id ? copyState.key : ""
+  const copy = (entry) => {
+    if (!entry.copyable) return
+    setCopyState({ id, key: entry.key, ok: copyText(entry.command) })
   }
-
-  const nowMs = Date.now()
-  const title = detail ? dialogModel.dialogTitle(detail) : null
-  const facts = detail ? dialogModel.factRows(detail, nowMs) : []
-  const mounts = detail ? dialogModel.mountRows(detail.card) : []
-  const activity = detail ? dialogModel.logRows(detail.log, nowMs) : []
-  const footer = detail ? dialogModel.logFooter(name, activity.length, detail.log_total) : ""
-  const actions = detail ? dialogModel.actionButtons(detail) : []
 
   return h("div", {
     "data-testid": "dialog-backdrop",
@@ -1238,14 +1069,14 @@ function CardDialog({ ctx, name, onClose }) {
       "aria-modal": "true",
       "aria-label": "card",
       style: {
-        width: "min(1180px, 92vw)", height: "min(780px, 88vh)", display: "flex",
+        width: "min(980px, 92vw)", height: "min(720px, 88vh)", display: "flex",
         flexDirection: "column", background: "var(--ui-bg-elevated)",
         border: "1px solid " + UI.stroke, borderRadius: 10,
         boxShadow: "0 24px 60px rgba(0, 0, 0, 0.35)", overflow: "hidden"
       }
     },
 
-      // header band: the mono name, the type, the close button
+      // header band: the id, the adapter, the close button
       h("div", {
         style: {
           display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
@@ -1253,13 +1084,13 @@ function CardDialog({ ctx, name, onClose }) {
         }
       },
         h("span", {
-          "data-testid": "dialog-name",
+          "data-testid": "dialog-id",
           style: { ...mono, fontSize: 11, color: UI.quaternary }
-        }, name),
+        }, id),
         h("span", {
-          "data-testid": "dialog-type",
+          "data-testid": "dialog-adapter",
           style: { ...mono, fontSize: 10, color: UI.quaternary }
-        }, title ? title.type : ""),
+        }, title.adapter),
         h("button", {
           type: "button",
           "data-testid": "dialog-close",
@@ -1280,217 +1111,203 @@ function CardDialog({ ctx, name, onClose }) {
           loading && !detail ? h("div", { "data-testid": "dialog-loading" }, h(Loader, null)) : null,
 
           error
-            ? h("div", { "data-testid": "dialog-error" },
+            ? h("div", {
+              "data-testid": "dialog-error",
+              "data-code": core.errorCode(error)
+            },
               h(ErrorState, {
-                title: "The card could not be loaded",
-                message: error,
-                description: RESTART_HINT
-              }))
+                title: core.errorText(core.errorCode(error), core.errorMessage(error), core.errorFix(error)).title,
+                message: core.errorMessage(error),
+                description: core.errorFix(error)
+              }),
+              core.errorCode(error)
+                ? h("div", { "data-testid": "dialog-error-code", style: { ...mutedText, marginTop: 6 } },
+                  "code: " + core.errorCode(error))
+                : null)
             : null,
 
           detail ? [
             h("div", {
               key: "title",
-              style: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 4px" }
+              style: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 4px", flexWrap: "wrap" }
             },
               h("h2", {
                 "data-testid": "dialog-title",
                 style: { fontSize: 22, fontWeight: 650, lineHeight: 1.25, margin: 0 }
               }, title.name),
-              h("span", {
-                "data-testid": "dialog-state",
-                style: {
-                  display: "inline-flex", alignItems: "center", gap: 5, borderRadius: 999,
-                  background: UI.chip, padding: "2px 8px", fontSize: 10.5, fontWeight: 600,
-                  color: core.stateColor(title.state)
-                }
-              },
-                h("span", {
+              title.state
+                ? h("span", {
+                  "data-testid": "dialog-state",
                   style: {
-                    width: 6, height: 6, borderRadius: 999, display: "inline-block",
-                    background: core.stateColor(title.state)
+                    display: "inline-flex", alignItems: "center", gap: 5, borderRadius: 999,
+                    background: UI.chip, padding: "2px 8px", fontSize: 10.5, fontWeight: 600,
+                    color: tone
                   }
-                }),
-                core.stateLabel(title.state))),
+                },
+                  h("span", {
+                    style: { width: 6, height: 6, borderRadius: 999, display: "inline-block", background: tone }
+                  }),
+                  core.stateLabel(title.state))
+                : null,
+              cost
+                ? h("span", {
+                  "data-testid": "dialog-cost",
+                  style: {
+                    borderRadius: 999, background: UI.chip, padding: "2px 8px", fontSize: 10.5,
+                    color: UI.tertiary, fontVariantNumeric: "tabular-nums"
+                  }
+                }, cost)
+                : null),
 
-            title.purpose
-              ? h("div", { key: "purpose", "data-testid": "dialog-purpose", style: mutedText },
-                title.purpose)
+            card && card.Declared && card.Declared.Notes
+              ? h("div", {
+                key: "notes",
+                "data-testid": "dialog-notes",
+                style: { ...mutedText, marginTop: 6, whiteSpace: "pre-wrap" }
+              }, card.Declared.Notes)
               : null,
 
-            h("div", { key: "notes-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Notes"),
-            h("div", { key: "notes", "data-testid": "dialog-notes" },
-              detail.card.notes
-                ? h(MessageTextContent, { text: detail.card.notes })
-                : h("div", { style: mutedText }, dialogModel.EMPTY.notes(name))),
-
-            h("div", { key: "mounts-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Mounts"),
-            h("div", { key: "mounts" },
-              mounts.length
-                ? mounts.map((row) => h("div", {
-                  key: row.product + ":" + row.source,
-                  "data-testid": "mount-row",
-                  style: { display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12 }
+            h("div", { key: "declared-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Declared"),
+            h("div", { key: "declared", "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              declared.length
+                ? declared.map((row) => h("div", {
+                  key: row.key,
+                  "data-testid": "declared-row",
+                  "data-key": row.key,
+                  style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
                 },
-                  h("span", { style: { ...mono, color: UI.text } }, row.product + "@" + row.build_tag),
-                  h("span", { style: { ...mutedText, whiteSpace: "nowrap" } }, row.source),
-                  h("span", { style: { ...mutedText, whiteSpace: "nowrap" } },
-                    dialogModel.relativeTime(row.seen_at, nowMs)),
-                  row.mismatch
-                    ? h("span", {
-                      "data-testid": "mount-mismatch",
-                      style: { fontSize: 10.5, fontWeight: 600, color: "#f85149" }
-                    }, row.tags)
-                    : null))
-                : h("div", { style: mutedText }, dialogModel.EMPTY.mounts)),
+                  h("span", { style: sectionLabel }, row.label),
+                  h("span", {
+                    "data-testid": "declared-value",
+                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                  }, row.value)))
+                : h("div", { style: mutedText }, "nothing declared")),
 
-            h("div", { key: "activity-label", style: { ...sectionLabel, margin: "16px 0 6px" } }, "Activity"),
-            h("div", { key: "activity" },
-              activity.length
-                ? activity.map((row) => h("div", {
-                  key: row.id,
-                  "data-testid": "activity-row",
+            h("div", { key: "observed-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Observed"),
+            h("div", { key: "observed", "data-testid": "observed-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              observed.map((row) => h("div", {
+                key: row.key,
+                "data-testid": "observed-row",
+                "data-key": row.key,
+                style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
+              },
+                h("span", { style: sectionLabel }, row.label),
+                h("span", {
+                  "data-testid": "observed-value",
+                  title: row.value === dialogModel.DASH ? undefined : row.value,
+                  style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                }, row.value)))),
+
+            h("div", { key: "watch-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Watch"),
+            h("div", {
+              key: "watch",
+              "data-testid": "dialog-watch",
+              style: { fontSize: 12, color: UI.text }
+            }, dialogModel.watchText(card)),
+
+            h(CommandPanel, {
+              key: "commands",
+              commands,
+              onCopy: copy,
+              copied,
+              copyOk: copyState.ok
+            }),
+
+            h("div", { key: "log-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Change log"),
+            h("div", { key: "log", "data-testid": "change-log" },
+              changes.length
+                ? changes.map((row, index) => h("div", {
+                  key: row.field + ":" + index,
+                  "data-testid": "change-row",
+                  style: {
+                    display: "grid", gridTemplateColumns: "110px 80px minmax(0, 1fr) 150px",
+                    gap: 8, padding: "4px 0", borderTop: "1px solid " + UI.stroke,
+                    fontSize: 11.5, alignItems: "baseline"
+                  }
+                },
+                  h("span", { style: { ...mono, color: UI.text } }, row.field),
+                  h("span", { "data-testid": "change-verb", style: { color: UI.tertiary } }, row.verb),
+                  h("span", {
+                    "data-testid": "change-how",
+                    style: { ...mono, fontSize: 11, color: UI.text, wordBreak: "break-word" }
+                  }, row.how),
+                  h("span", {
+                    "data-testid": "change-at",
+                    style: { ...mono, fontSize: 10.5, color: UI.quaternary }
+                  }, row.at)))
+                : h("div", { style: mutedText }, "no change recorded")),
+
+            h("div", { key: "findings-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Findings"),
+            h("div", { key: "findings" },
+              findings.length
+                ? findings.map((row, index) => h("div", {
+                  key: row.code + ":" + index,
+                  "data-testid": "detail-finding",
+                  "data-code": row.code,
                   style: {
                     display: "flex", flexDirection: "column", gap: 2, padding: "5px 0",
                     borderTop: "1px solid " + UI.stroke
                   }
                 },
-                  h("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 } },
-                    h("span", {
-                      title: row.at || "",
-                      style: {
-                        ...mono, fontSize: 10.5, color: UI.quaternary, whiteSpace: "nowrap"
-                      }
-                    }, row.when),
-                    h("span", {
-                      "data-testid": "activity-kind",
-                      style: {
-                        borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10,
-                        color: UI.tertiary
-                      }
-                    }, row.kind || ""),
-                    h("span", { style: { ...mutedText, whiteSpace: "nowrap" } }, row.actor || ""),
-                    h("span", {
-                      "data-testid": "activity-text",
-                      style: { ...mono, fontSize: 11, color: UI.text, wordBreak: "break-word" }
-                    }, row.text)),
-                  row.note
-                    ? h("div", { "data-testid": "activity-note", style: mutedText }, row.note)
-                    : null))
-                : h("div", { style: mutedText }, dialogModel.EMPTY.activity)),
+                  h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+                    h("span", { style: { ...mono, fontSize: 11, fontWeight: 600, color: UI.text } },
+                      row.code || "finding"),
+                    row.severity
+                      ? h("span", {
+                        style: { borderRadius: 999, background: UI.chip, padding: "0 6px", fontSize: 10, color: UI.tertiary }
+                      }, row.severity)
+                      : null,
+                    row.field
+                      ? h("span", { style: { ...mono, fontSize: 10.5, color: UI.quaternary } }, row.field)
+                      : null),
+                  row.message
+                    ? h("div", { style: { fontSize: 11.5, color: UI.text } }, row.message)
+                    : null,
+                  row.fix ? h("div", { style: mutedText }, "fix: " + row.fix) : null))
+                : h("div", { style: mutedText }, "none")),
 
-            footer
-              ? h("div", { key: "footer", "data-testid": "activity-footer", style: { ...mutedText, marginTop: 8 } },
-                footer)
+            detail.body
+              ? h("div", { key: "body" },
+                h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } },
+                  detail.section ? "Body \u00b7 " + detail.section : "Body"),
+                h("div", {
+                  "data-testid": "dialog-body-text",
+                  style: { ...mono, fontSize: 11.5, color: UI.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }
+                }, detail.body))
               : null
           ] : null),
 
         detail
           ? h("aside", {
             "data-testid": "dialog-meta",
-            "aria-label": "card metadata",
+            "aria-label": "card facts",
             style: {
-              width: "18rem", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
-              overflow: "auto", padding: "16px 14px"
+              width: "16rem", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
+              overflow: "auto", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 12
             }
           },
-            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
-              facts.map((row) => h("div", {
-                key: row.key,
-                "data-testid": "fact-row",
-                "data-key": row.key,
-                style: { display: "grid", gridTemplateColumns: "104px minmax(0, 1fr)", gap: 8 }
-              },
-                h("span", { "data-testid": "fact-label", style: sectionLabel }, row.label),
-                h("span", {
-                  "data-testid": "fact-value",
-                  title: row.title || undefined,
-                  style: { fontSize: 12, color: UI.text, wordBreak: "break-word" }
-                },
-                  row.key === "state"
-                    ? h("span", {
-                      style: {
-                        display: "inline-flex", alignItems: "center", gap: 4,
-                        color: core.stateColor(detail.card.state)
-                      }
-                    },
-                      h("span", {
-                        style: {
-                          width: 6, height: 6, borderRadius: 999, display: "inline-block",
-                          background: core.stateColor(detail.card.state)
-                        }
-                      }),
-                      row.value)
-                    : row.value)))),
-
-            h("div", null,
-              h("div", { style: { ...sectionLabel, margin: "16px 0 6px" } }, "Edit with"),
-              h("div", {
-                style: {
-                  display: "flex", alignItems: "center", gap: 8, border: "1px solid " + UI.stroke,
-                  borderRadius: 6, padding: "6px 8px", background: "var(--ui-bg-tertiary)"
-                }
-              },
-                h("code", {
-                  "data-testid": "edit-command",
-                  style: { ...mono, fontSize: 11, flex: 1, wordBreak: "break-all" }
-                }, command),
-                h("button", {
-                  type: "button",
-                  "data-testid": "copy-command",
-                  "aria-label": "copy command",
-                  title: "Copy command",
-                  onClick: copy,
-                  style: {
-                    display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
-                    borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
-                  }
-                }, h(Codicon, { name: copied ? "check" : "copy", size: "0.8rem" })))),
-
-            h("div", null,
-              h("div", { style: { ...sectionLabel, margin: "16px 0 6px" } }, "Actions"),
-              h("div", {
-                "data-testid": "actions-hint",
-                style: { ...mutedText, marginBottom: 6 }
-              }, dialogModel.EMPTY.actions),
-              h("div", {
-                "data-testid": "actions-grid",
-                style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }
-              }, actions.map((button) => {
-                // R39: an available verb copies its command; the state's own reason is the
-                // tooltip of the ones it forbids, and those get no handler at all.
-                const enabled = Boolean(button.command)
-                const props = {
-                  key: button.id,
-                  type: "button",
-                  "data-testid": "action-button",
-                  "data-id": button.id,
-                  title: enabled ? button.command : (button.reason || ""),
-                  className: "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
-                  style: {
-                    border: "1px solid " + UI.stroke,
-                    background: "transparent",
-                    cursor: enabled ? "pointer" : "not-allowed",
-                    opacity: enabled ? 1 : 0.6,
-                    color: enabled ? UI.text : UI.tertiary
-                  }
-                }
-                if (enabled) {
-                  props.onClick = () => setCopiedAction(copyText(button.command) ? button.id : "")
-                } else {
-                  props.disabled = true
-                  props["aria-disabled"] = "true"
-                }
-                return h("button", props,
-                  h(Codicon, { name: copiedAction === button.id ? "check" : button.icon, size: "0.8rem" }),
-                  h("span", { className: "whitespace-nowrap" }, button.label))
-              }))))
+            h("div", { "data-testid": "meta-id" },
+              h("div", { style: sectionLabel }, "Id"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
+                dialogModel.shown(card && card.ID))),
+            h("div", { "data-testid": "meta-name" },
+              h("div", { style: sectionLabel }, "Name"),
+              h("div", { style: { fontSize: 12, color: UI.text } }, dialogModel.shown(card && card.Name))),
+            h("div", { "data-testid": "meta-adapter" },
+              h("div", { style: sectionLabel }, "Adapter"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
+                dialogModel.shown(card && card.Adapter))),
+            h("div", { "data-testid": "meta-cost" },
+              h("div", { style: sectionLabel }, "Cost per day"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text, fontVariantNumeric: "tabular-nums" } },
+                cost || dialogModel.DASH)))
           : null)))
 }
 
 /**
- * The page's one and only clipboard write (S5 sections 3 and 3b): both dialogs call it, on a
- * click, with the command text they show. Returns whether the copy went through.
+ * The page's one and only clipboard seam: every copy control calls it, on a click, with the
+ * text it shows. Returns whether the copy went through. (OPS-42 adds the copy buttons; the
+ * seam is here so the page keeps exactly one clipboard write.)
  */
 function copyText(text) {
   try {
@@ -1501,97 +1318,15 @@ function copyText(text) {
   }
 }
 
-/**
- * The New instance dialog (S5 section 3b): the add-command template with Copy. It makes no
- * request and creates nothing; Escape, the close button and a backdrop click close it.
- */
-function NewInstanceDialog({ onClose }) {
-  const [copied, setCopied] = useState(false)
-  const text = dialogModel.NEW_INSTANCE
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
-    const onKey = (event) => { if (dialogModel.isCloseKey(event.key)) onClose() }
-    window.addEventListener("keydown", onKey)
-    return () => { window.removeEventListener("keydown", onKey) }
-  }, [onClose])
-
-  return h("div", {
-    "data-testid": "new-instance-backdrop",
-    onClick: (event) => { if (event.target === event.currentTarget) onClose() },
-    style: {
-      position: "fixed", inset: 0, zIndex: 60, background: "rgba(0, 0, 0, 0.45)",
-      display: "grid", placeItems: "center", padding: 24
-    }
-  },
-    h("div", {
-      "data-testid": "new-instance-dialog",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": "new instance",
-      style: {
-        width: "min(560px, 92vw)", display: "flex", flexDirection: "column",
-        background: "var(--ui-bg-elevated)", border: "1px solid " + UI.stroke, borderRadius: 10,
-        boxShadow: "0 24px 60px rgba(0, 0, 0, 0.35)", overflow: "hidden"
-      }
-    },
-      h("div", {
-        style: {
-          display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
-          borderBottom: "1px solid " + UI.stroke
-        }
-      },
-        h("span", {
-          "data-testid": "new-instance-title",
-          style: { fontSize: 13, fontWeight: 600 }
-        }, text.title),
-        h("button", {
-          type: "button",
-          "data-testid": "new-instance-close",
-          "aria-label": "close new instance",
-          onClick: onClose,
-          style: {
-            marginLeft: "auto", display: "grid", placeItems: "center", width: 26, height: 26,
-            borderRadius: 4, border: 0, background: "transparent", color: UI.tertiary,
-            cursor: "pointer"
-          }
-        }, h(Codicon, { name: "close", size: "0.9rem" }))),
-      h("div", { style: { padding: "18px 22px 22px" } },
-        h("div", { "data-testid": "new-instance-intro", style: { fontSize: 13, marginBottom: 10 } }, text.intro),
-        h("div", {
-          style: {
-            display: "flex", alignItems: "center", gap: 8, border: "1px solid " + UI.stroke,
-            borderRadius: 6, padding: "8px 10px", background: "var(--ui-bg-tertiary)"
-          }
-        },
-          h("code", {
-            "data-testid": "new-instance-command",
-            style: { ...mono, fontSize: 11.5, flex: 1, wordBreak: "break-word" }
-          }, text.command),
-          h("button", {
-            type: "button",
-            "data-testid": "new-instance-copy",
-            "aria-label": "copy command",
-            title: "Copy command",
-            onClick: () => setCopied(copyText(text.command)),
-            style: {
-              display: "grid", placeItems: "center", width: 22, height: 22, border: 0,
-              borderRadius: 4, background: "transparent", color: UI.tertiary, cursor: "pointer"
-            }
-          }, h(Codicon, { name: copied ? "check" : "copy", size: "0.8rem" }))),
-        h("div", { "data-testid": "new-instance-hint", style: { ...mutedText, marginTop: 10 } }, text.hint))))
-}
-
-/** The page: one payload, one nav state, no writes. */
+/** The page: /status + /cards + /info, one nav state, no writes. */
 function OpsPage({ ctx }) {
   const [nav, setNav] = useState(core.initialNav)
-  const [payload, setPayload] = useState(null)
+  const [status, setStatus] = useState(null)
+  const [cards, setCards] = useState(null)
+  const [info, setInfo] = useState(null)
+  const [failure, setFailure] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [failure, setFailure] = useState("")
   const [loadedAt, setLoadedAt] = useState(null)
-  // Session-only UI state (no storage allowed): the notes banner and the New instance dialog.
-  const [bannerHidden, setBannerHidden] = useState(false)
-  const [creating, setCreating] = useState(false)
   // One stable per-instance cell (no useRef in the import set): `alive` is false once the
   // page unmounts, so a late answer cannot set state on a dead component.
   const [life] = useState(() => ({ alive: true }))
@@ -1599,21 +1334,23 @@ function OpsPage({ ctx }) {
   const dispatch = useCallback((action) => setNav((previous) => core.navReducer(previous, action)), [])
 
   // `load` is stable per ctx, which is what lets the mount effect name it once (deps [ctx]).
-  // The error/refresh-error split is decided at render from this one failure string: the
-  // mount effect's `load` was captured while payload was still null, so it cannot read
-  // `payload` itself without refetching on every answer.
   const load = useCallback(() => {
     setLoading(true)
-    return Promise.resolve(ctx.rest(core.cardsPath))
-      .then((next) => {
+    return Promise.all([
+      Promise.resolve(ctx.rest(core.statusPath)),
+      Promise.resolve(ctx.rest(core.cardsPath))
+    ])
+      .then((answers) => {
         if (!life.alive) return
-        setPayload(next || null)
+        const statusPayload = answers[0] || null
+        setStatus(statusPayload)
+        setCards(answers[1] && Array.isArray(answers[1].cards) ? answers[1].cards : null)
         setLoadedAt(Date.now())
-        setFailure("")
+        setFailure(null)
       })
       .catch((problem) => {
         if (!life.alive) return
-        setFailure(core.errorMessage(problem))
+        setFailure(problem || new Error("Request failed"))
       })
       .finally(() => {
         if (life.alive) setLoading(false)
@@ -1624,46 +1361,60 @@ function OpsPage({ ctx }) {
     life.alive = true
     load()
     return () => { life.alive = false }
+  }, [ctx, load])
+
+  // The version line's only source. A failure hides the james version and leaves the chip
+  // on the plugin's declared version — never a guessed backend version.
+  useEffect(() => {
+    let alive = true
+    Promise.resolve(ctx.rest(core.infoPath))
+      .then((payload) => { if (alive) setInfo(payload || null) })
+      .catch(() => { if (alive) setInfo(null) })
+    return () => { alive = false }
   }, [ctx])
 
-  // Refetch on window focus once the data is older than the window (S5 section 5). No timers.
+  // Refetch on window focus once the data is older than the window. No timers.
   useEffect(() => {
     if (typeof window === "undefined" || !window || !window.addEventListener) return undefined
-    const onFocus = () => {
-      if (core.shouldRefetch(loadedAt, Date.now())) load()
-    }
+    const onFocus = () => { if (core.shouldRefetch(loadedAt, Date.now())) load() }
     window.addEventListener("focus", onFocus)
     return () => { window.removeEventListener("focus", onFocus) }
   }, [ctx, load, loadedAt])
 
-  const cards = payload && Array.isArray(payload.cards) ? payload.cards : null
-  const counts = core.tallies(cards)
-  const visible = cards
-    ? core.filterCards(core.sortCards(cards), { tab: nav.tab, ...nav.filters })
-    : []
-  const error = payload ? "" : failure
-  const refreshError = payload ? failure : ""
-  // The untracked instances are a fact about the account, not about the Cards view: the
-  // section ignores the tab and the filters (R38).
-  const untracked = payload && Array.isArray(payload.untracked) ? payload.untracked : []
+  const total = core.totalOf(status)
+  const counts = core.countRows(status)
+  const adapters = core.adapterOptions(cards)
+  const visible = cards ? core.filterCards(cards, { tab: nav.tab, ...nav.filters }) : []
+  const error = status ? null : failure
+  const refreshError = status ? failure : null
+  const empty = Boolean(status) && cards !== null && cards.length === 0
 
   const content = () => {
     if (error) {
-      return h("div", { "data-testid": "page-error" },
+      const code = core.errorCode(error)
+      const text = core.errorText(code, core.errorMessage(error), core.errorFix(error))
+      return h("div", { "data-testid": "page-error", "data-code": code },
         h(ErrorState, {
-          title: "The cards could not be loaded",
-          message: error,
-          description: RESTART_HINT
-        }))
+          title: text.title,
+          message: core.errorMessage(error),
+          description: text.description
+        }),
+        code
+          ? h("div", { "data-testid": "page-error-code", style: { ...mutedText, marginTop: 6 } }, "code: " + code)
+          : null)
     }
-    if (loading && !payload) return h("div", { "data-testid": "page-loading" }, h(Loader, null))
-    if (!payload || !cards) return null
+    if (loading && !status) return h("div", { "data-testid": "page-loading" }, h(Loader, null))
+    if (!status || cards === null) return null
     if (cards.length === 0) {
       return h("div", { "data-testid": "empty-state" },
         h(EmptyState, { title: "No cards yet", description: core.EMPTY_TEXT }))
     }
     if (visible.length === 0) {
-      return h("div", { "data-testid": "filter-empty", className: "flex items-center gap-2", style: mutedText },
+      return h("div", {
+        "data-testid": "filter-empty",
+        className: "flex items-center gap-2",
+        style: mutedText
+      },
         "No card matches the filters.",
         h("button", {
           type: "button",
@@ -1681,9 +1432,9 @@ function OpsPage({ ctx }) {
         alignContent: "start"
       }
     }, visible.map((card) => h(Tile, {
-      key: card.name,
+      key: card.id || card.name,
       card,
-      onSelect: (name) => dispatch({ type: "select", name })
+      onSelect: (id) => dispatch({ type: "select", id })
     })))
   }
 
@@ -1692,52 +1443,61 @@ function OpsPage({ ctx }) {
     "data-selected": nav.selected || "",
     className: "relative flex h-full min-h-0 flex-col"
   },
-    h(HeaderBand, null),
+    h(HeaderBand, { info }),
 
     h("div", { className: "flex min-h-0 flex-1 flex-col gap-2 px-3 pb-2 pt-4" },
-      h(CardsRow, {
-        count: cards ? cards.length : 0,
-        summary: payload ? payload.summary : null,
-        onRefresh: load,
-        onNew: () => setCreating(true)
-      }),
-      bannerHidden
-        ? null
-        : h(NotesBanner, { payload, onDismiss: () => setBannerHidden(true) }),
+      h(CardsRow, { count: total, onRefresh: load }),
       h("div", { className: "flex flex-wrap items-center gap-2" },
         h(StatusChips, {
-          counts,
+          rows: counts,
+          total,
           tab: nav.tab,
           onPick: (tab) => dispatch({ type: "setTab", tab })
         }),
         h(FilterMenu, {
+          adapters,
           filters: nav.filters,
-          onType: (value) => dispatch({ type: "setType", value }),
-          onToggle: (key) => dispatch({ type: "toggle", key }),
+          onAdapter: (value) => dispatch({ type: "setAdapter", value }),
           onClear: () => dispatch({ type: "clearFilters" })
         })),
       refreshError
         ? h("div", { "data-testid": "refresh-error", style: { fontSize: 11.5, color: "#d29922" } },
-          "Refresh failed: " + refreshError)
+          "Refresh failed: " + core.errorMessage(refreshError))
         : null,
       h("div", { className: "flex min-h-0 flex-1 gap-3" },
         h("div", { className: "flex-1 min-w-0 overflow-auto" },
           content(),
-          untracked.length ? h(UntrackedSection, { list: untracked }) : null))),
+          status && !empty
+            ? h("div", {
+              "data-testid": "status-panels",
+              style: {
+                marginTop: 20, display: "grid", gap: 16,
+                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", alignItems: "start"
+              }
+            },
+              status.next ? h(NextAction, { next: status.next }) : null,
+              h(CostStrip, { costs: status.costs }),
+              h(PathList, { label: "Stale", paths: status.stale, testid: "stale-list" }),
+              h(PathList, { label: "Mismatches", paths: status.mismatches, testid: "mismatch-list" }),
+              h(FindingList, { label: "Findings", findings: status.findings, testid: "status-findings" }),
+              h(FindingList, {
+                label: "Derived findings",
+                findings: status.derived_findings,
+                testid: "derived-findings",
+                valueLabel: "UNKNOWN"
+              }))
+            : null,
+          h(VersionFooter, { info })))),
 
     nav.selected
-      ? h(CardDialog, { ctx, name: nav.selected, onClose: () => dispatch({ type: "close" }) })
-      : null,
-
-    creating
-      ? h(NewInstanceDialog, { onClose: () => setCreating(false) })
+      ? h(CardDialog, { ctx, id: nav.selected, onClose: () => dispatch({ type: "close" }) })
       : null)
 }
 
 const plugin = {
   id: PLUGIN_ID,
   name: "Ops",
-  description: "Cards for the cloud machines you keep: cost per day, mounted build, state.",
+  description: "Cards for the cloud machines you keep, read from james --json: state, cost per day and what changed. Read-only.",
   register(ctx) {
     ctx.registerMany([
       {

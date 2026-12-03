@@ -1,0 +1,72 @@
+{
+  "command": "status",
+  "costs": [
+    {
+      "card": "machines/gms-recorder.yaml",
+      "finding": {
+        "code": "",
+        "fix": "",
+        "message": "",
+        "severity": ""
+      },
+      "per_day": "1.20"
+    },
+    {
+      "card": "machines/gms-storage1-fit.yaml",
+      "finding": {
+        "code": "",
+        "fix": "",
+        "message": "",
+        "severity": ""
+      },
+      "per_day": "?"
+    }
+  ],
+  "counts": [
+    {
+      "count": 1,
+      "state": "running"
+    },
+    {
+      "count": 1,
+      "state": "stopped"
+    }
+  ],
+  "derived_findings": [
+    {
+      "code": "watch_not_configured",
+      "field": "derived.freshness",
+      "fix": "declare a watch source and run the read verb again",
+      "message": "no watched process or path is declared",
+      "severity": "warning"
+    }
+  ],
+  "findings": [
+    {
+      "card": "machines/gms-storage1-fit.yaml",
+      "code": "stale",
+      "field": "change_log",
+      "fix": "refresh the observation with a named --how command or API read",
+      "message": "last observation \"never\" is older than 24h0m0s",
+      "severity": "warning"
+    }
+  ],
+  "mismatches": null,
+  "next": {
+    "code": "stale",
+    "files": [
+      "machines/gms-storage1-fit.yaml"
+    ],
+    "reason": "last observation \"never\" is older than 24h0m0s",
+    "steps": [
+      "refresh the observation with james observe --how ...",
+      "run james status --json to confirm"
+    ]
+  },
+  "ok": true,
+  "schema": 1,
+  "stale": [
+    "machines/gms-storage1-fit.yaml"
+  ],
+  "total": 2
+}

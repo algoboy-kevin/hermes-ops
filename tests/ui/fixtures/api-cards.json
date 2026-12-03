@@ -1,0 +1,22 @@
+{
+  "cards": [
+    {
+      "adapter": "digitalocean",
+      "cost_per_day": "1.20",
+      "id": "gms-recorder",
+      "name": "gms-recorder",
+      "state": "running"
+    },
+    {
+      "adapter": "aws",
+      "cost_per_day": "?",
+      "id": "gms-storage1-fit",
+      "name": "gms-storage1-fit",
+      "state": "stopped"
+    }
+  ],
+  "command": "list",
+  "findings": null,
+  "ok": true,
+  "schema": 1
+}

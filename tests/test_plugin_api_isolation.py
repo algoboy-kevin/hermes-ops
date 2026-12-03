@@ -1,10 +1,14 @@
-"""The Ops dashboard API must not depend on bare top-level module names.
+"""The Ops page API must not depend on bare top-level module names.
 
-In the Hermes server several plugins share one interpreter and another plugin may ship a
-top-level ``store``, ``model``, ``cost``, ``views`` or ``cli``. A plain ``import store`` in
-our ``plugin_api`` would then return THAT module (the product plugin hit exactly this with
-feature-graph's ``store``). Regression: register look-alike modules in ``sys.modules``,
-drop the plugin root from ``sys.path``, and the two GET routes must still serve correctly.
+In the Hermes server several plugins share one interpreter and another plugin may
+ship a top-level ``store``, ``model``, ``views``, ``cli`` — or even ``james_client``.
+A plain ``import store`` in our ``plugin_api`` would return THAT module (the product
+plugin hit exactly this with feature-graph's ``store``), and a plain
+``import james_client`` would answer from another plugin's client.
+
+Regression: register look-alike modules in ``sys.modules``, drop the plugin root
+from ``sys.path``, install a fake ``james`` on PATH, and all seven routes must still
+serve from our own ``james_client.py``, loaded by file path under a private name.
 """
 
 from __future__ import annotations
@@ -16,12 +20,29 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("fastapi")
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from test_dashboard_james import (  # noqa: E402
+    allow_real_subprocess, install_fake_james, sample_replies,
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 API_FILE = ROOT / "dashboard" / "plugin_api.py"
-IMPORT_NAMES = ("store", "model", "cost", "views", "cli")
 PREFIX = "/api/plugins/ops"
-RECORD = "doctl compute droplet list"
-DESCRIBE = "aws ec2 describe-instances"
+
+#: every bare name another plugin could have loaded first
+IMPORT_NAMES = ("store", "model", "cost", "views", "cli", "syncer", "james_client",
+                "plugin_api")
+
+
+@pytest.fixture(autouse=True)
+def _real_subprocess_for_this_module(monkeypatch):
+    """The routes cross the real subprocess seam; only this module may un-bomb it."""
+    allow_real_subprocess(monkeypatch)
+    yield
 
 
 def _imposter(name: str) -> types.ModuleType:
@@ -31,115 +52,58 @@ def _imposter(name: str) -> types.ModuleType:
     return module
 
 
-def _seed() -> Path:
-    """The four cards tests/test_views.py seeds, through the REAL store functions."""
-    import store as real_store          # imported before the imposters go in
-
-    con = real_store.connect()
-    try:
-        real_store.add_card(
-            con, "gms-recorder",
-            {"type": "droplet", "account": "do-prod", "region": "sgp1", "purpose": "record calls"},
-            now="2026-11-26T08:00:00Z",
-        )
-        real_store.set_card(
-            con, "gms-recorder",
-            {"running_rate": "1.20", "stopped_rate": "1.20", "rate_source": "manual"},
-            mounts={"gms": "9f3a1c2"}, now="2026-11-26T09:00:00Z",
-        )
-        real_store.observe_card(
-            con, "gms-recorder", {"state": "running", "address": "10.0.0.4"},
-            how=RECORD, mounts={"gms": "82ddc55"}, incarnation="d-1", now="2026-11-27T09:00:00Z",
-        )
-        real_store.add_card(
-            con, "old-ec2",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1", "purpose": "old box"},
-            now="2026-11-24T08:00:00Z",
-        )
-        real_store.set_card(
-            con, "old-ec2",
-            {"running_rate": "0.50", "stopped_rate": "0.08", "rate_source": "catalog"},
-            now="2026-11-24T09:00:00Z",
-        )
-        real_store.observe_card(
-            con, "old-ec2", {"state": "running"}, how=DESCRIBE,
-            incarnation="i-1", now="2026-11-25T09:00:00Z",
-        )
-        real_store.observe_card(
-            con, "old-ec2", {"state": "stopped"}, how=DESCRIBE, now="2026-11-25T12:00:00Z",
-        )
-        real_store.add_card(
-            con, "draft-box",
-            {"type": "ec2", "account": "prod", "region": "ap-southeast-1", "purpose": "not yet"},
-            now="2026-11-26T10:00:00Z",
-        )
-        real_store.add_card(
-            con, "gone-box",
-            {"type": "droplet", "account": "do-prod", "region": "sgp1"},
-            now="2026-11-24T10:00:00Z",
-        )
-        real_store.observe_card(
-            con, "gone-box", {"state": "destroyed"}, how=RECORD, now="2026-11-24T11:00:00Z",
-        )
-    finally:
-        con.close()
-    return real_store.db_path()
+def _load(name: str, monkeypatch: pytest.MonkeyPatch):
+    """Load dashboard/plugin_api.py under the host's module name."""
+    spec = importlib.util.spec_from_file_location(name, API_FILE)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_api_serves_with_foreign_top_level_modules(tmp_path: Path,
-                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("fastapi")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
+def _client(module) -> TestClient:
+    app = FastAPI()
+    app.include_router(module.router, prefix=PREFIX)
+    return TestClient(app)
 
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
-    _seed()                                        # seed BEFORE the imposters exist
 
+def _hostile_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in IMPORT_NAMES:
         monkeypatch.setitem(sys.modules, name, _imposter(name))
     # the plugin root must not rescue a bare import through sys.path either
     monkeypatch.setattr(sys, "path", [entry for entry in sys.path if entry != str(ROOT)])
 
-    name = "hermes_dashboard_plugin_ops"           # the host's module name
-    spec = importlib.util.spec_from_file_location(name, API_FILE)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
 
-    app = FastAPI()
-    app.include_router(module.router, prefix=PREFIX)
-    client = TestClient(app)
+def test_api_serves_from_its_own_client_with_foreign_modules_present(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fake_james(tmp_path, monkeypatch)
+    _hostile_environment(monkeypatch)
 
+    module = _load("hermes_dashboard_plugin_ops", monkeypatch)
+
+    # our client is the one on disk, not the imposter registered under its name
+    assert Path(module.jc.__file__) == ROOT / "james_client.py"
+
+    client = _client(module)
     listed = client.get(PREFIX + "/cards")
     assert listed.status_code == 200, listed.text
-    payload = listed.json()
-    assert sorted(card["name"] for card in payload["cards"]) == [
-        "draft-box", "gms-recorder", "gone-box", "old-ec2"
-    ]
-    assert payload["summary"]["fleet_dollars_per_day"] == 1.28
+    assert listed.json() == sample_replies()["list"]["json"]
 
-    detail = client.get(PREFIX + "/cards/gms-recorder")
+    detail = client.get(PREFIX + "/card/gms-recorder")
     assert detail.status_code == 200, detail.text
-    assert detail.json()["card"]["name"] == "gms-recorder"
-    assert detail.json()["command"].startswith("hermes ops set gms-recorder ")
+    assert detail.json()["card"]["ID"] == "gms-recorder"
 
-    assert client.get(PREFIX + "/cards/nope").status_code == 404
+    assert client.get(PREFIX + "/card/ghost-box").status_code == 404
+    for route in ("/status", "/check", "/doctor", "/info"):
+        assert client.get(PREFIX + route).status_code == 200, route
 
 
 def test_foreign_modules_are_left_untouched(tmp_path: Path,
                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("fastapi")
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
+    install_fake_james(tmp_path, monkeypatch)
+    _hostile_environment(monkeypatch)
 
-    for name in IMPORT_NAMES:
-        monkeypatch.setitem(sys.modules, name, _imposter(name))
-    monkeypatch.setattr(sys, "path", [entry for entry in sys.path if entry != str(ROOT)])
-
-    name = "hermes_dashboard_plugin_ops_second_load"
-    spec = importlib.util.spec_from_file_location(name, API_FILE)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
+    _load("hermes_dashboard_plugin_ops_second_load", monkeypatch)
 
     for imported in IMPORT_NAMES:
         assert sys.modules[imported].__file__.startswith("/elsewhere/"), imported

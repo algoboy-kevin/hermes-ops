@@ -1,20 +1,31 @@
 {
-  "cards": [],
-  "summary": {
-    "by_state": {
-      "destroyed": 0,
-      "drafted": 0,
-      "running": 0,
-      "stopped": 0
-    },
-    "cards_total": 0,
-    "drifted": 0,
-    "fleet_dollars_per_day": 0.0,
-    "stale": 0,
-    "stale_hours": 24,
-    "sync": null,
-    "unpriced": 0,
-    "untracked": 0
+  "cards": {
+    "cards": [],
+    "command": "list",
+    "findings": null,
+    "ok": true,
+    "schema": 1
   },
-  "untracked": []
+  "status": {
+    "command": "status",
+    "costs": null,
+    "counts": null,
+    "derived_findings": [],
+    "findings": null,
+    "mismatches": null,
+    "next": {
+      "code": "clean",
+      "files": [],
+      "reason": "no findings: the store is clean; keep observing on a named source",
+      "steps": [
+        "read the dashboard with james status --json",
+        "keep observations current with a named --how source",
+        "run james check --json before any billed action"
+      ]
+    },
+    "ok": true,
+    "schema": 1,
+    "stale": null,
+    "total": 0
+  }
 }
