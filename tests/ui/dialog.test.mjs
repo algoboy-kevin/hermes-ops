@@ -98,16 +98,39 @@ test("test_declared_rows_omit_empty_fields_in_schema_order", () => {
 
   const storage = dialogModel.declaredRows(STORAGE.card)
   assert.deepEqual(storage.map((row) => row.key),
-    ["Purpose", "Notes", "Keep", "KeyPointer", "LoginUser", "Port", "RateSource"])
+    ["Purpose", "Keep", "KeyPointer", "LoginUser", "Port", "RateSource"])
   assert.equal(value(storage, "Keep"), "true")
   assert.equal(value(storage, "LoginUser"), "ubuntu")
   assert.equal(value(storage, "Port"), "22")
   // KeyPointer stays a path string: the page never opens a key
   assert.equal(value(storage, "KeyPointer"), "~/.ssh/kevin-tailscale-tokyo.pem")
+  // Notes is not a Declared row any more: the dialog prints it once, under the title
+  assert.equal(storage.some((row) => row.key === "Notes"), false)
+  assert.equal(dialogModel.DECLARED_FIELDS.some((entry) => entry[0] === "Notes"), false)
 
   assert.deepEqual(dialogModel.declaredRows({}), [])
   assert.deepEqual(dialogModel.declaredRows(null), [])
   assert.deepEqual(dialogModel.declaredRows({ Declared: {} }), [])
+})
+
+// --------------------------------------------------------------- notesText
+test("test_notes_text_is_the_one_notes_value_or_nothing", () => {
+  // the storage card carries a description: it comes back verbatim, as a string
+  assert.equal(dialogModel.notesText(STORAGE.card),
+    "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24")
+  assert.equal(STORAGE.card.Declared.Notes, dialogModel.notesText(STORAGE.card))
+  // the recorder's Notes is james' empty string: nothing to print, so nothing is returned
+  assert.equal(GMS.card.Declared.Notes, "")
+  assert.equal(dialogModel.notesText(GMS.card), "")
+  // an absent card, an absent Declared and an absent Notes are all "no notes", never "undefined"
+  assert.equal(dialogModel.notesText(null), "")
+  assert.equal(dialogModel.notesText(undefined), "")
+  assert.equal(dialogModel.notesText({}), "")
+  assert.equal(dialogModel.notesText({ Declared: null }), "")
+  assert.equal(dialogModel.notesText({ Declared: { Notes: null } }), "")
+  assert.equal(dialogModel.notesText({ Declared: { Notes: "" } }), "")
+  // 0 is a value, so it prints as "0"
+  assert.equal(dialogModel.notesText({ Declared: { Notes: 0 } }), "0")
 })
 
 // ------------------------------------------------------------ observedRows
@@ -231,6 +254,6 @@ test("test_the_computed_renderers_are_not_in_the_model", () => {
   assert.deepEqual(Object.keys(dialogModel).sort(), [
     "DASH", "DECLARED_FIELDS", "NOT_DECLARED", "OBSERVED_FIELDS", "REFRESH_TITLE",
     "changeRows", "declaredRows", "detailTitle", "findingRows", "isCloseKey",
-    "observedRows", "present", "shown", "text", "watchText"
+    "notesText", "observedRows", "present", "shown", "text", "watchText"
   ])
 })
