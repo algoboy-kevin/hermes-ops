@@ -719,6 +719,19 @@ route = registered.find((contribution) => contribution.area === "routes")
   const dialog = one("card-dialog")
   check(Boolean(dialog), "R6: the card dialog renders")
 
+  // OPS-45: the dialog is two panes inside dialog-body — main text left, facts right
+  const main = one("dialog-main")
+  const meta = one("dialog-meta")
+  const body = one("dialog-body")
+  check(Boolean(main) && Boolean(meta), "R6: the dialog has two panes (dialog-main + dialog-meta)")
+  check(Boolean(body) && within(body, "dialog-main").length === 1 && within(body, "dialog-meta").length === 1,
+    "R6: dialog-main and dialog-meta are the two children of dialog-body")
+  check(Boolean(meta) && String(meta.props.style.borderLeft).includes("1px solid") &&
+    meta.props.style.overflow === "auto",
+    "R6: the right pane has its own border and its own scroll")
+  check(Boolean(main) && main.props.style.overflow === "auto",
+    "R6: the left pane scrolls independently")
+
   const detail = DETAIL["gms-recorder"]
   check(text(one("dialog-title")).trim() === detail.card.Name, "R6: the dialog title is show.card.Name")
   check(text(one("dialog-state")).includes("Running"), "R6: the dialog shows Observed.State")
@@ -730,6 +743,8 @@ route = registered.find((contribution) => contribution.area === "routes")
     JSON.stringify(dialogModel.declaredRows(detail.card).map((row) => row.key)),
     "R6: the Declared rows are the non-empty Declared fields (got " +
     JSON.stringify(declared.map((node) => node.props["data-key"])) + ")")
+  check(declared.every((node) => node.props["data-key"] !== "Notes"),
+    "R6: Declared carries no Notes row (the notes block owns it)")
   const purpose = declared.find((node) => node.props["data-key"] === "Purpose")
   check(Boolean(purpose) && text(within(purpose, "declared-value")[0]).trim() === "record calls",
     "R6: Declared.Purpose is printed verbatim")
@@ -740,13 +755,41 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
     "R6: Observed.Address is verbatim")
 
+  // the change log is the left pane's Activity section
   const changes = within(one("change-log"), "change-row")
   check(changes.length === detail.card.ChangeLog.length, "R6: one row per ChangeLog entry")
   check(text(within(changes[0], "change-how")[0]).trim() === detail.card.ChangeLog[0].How,
     "R6: ChangeLog[].How stays visible verbatim")
   check(text(within(changes[0], "change-at")[0]).trim() === "\u2014",
     "R6: an empty ChangeLog[].At reads as the em dash")
+  check(within(main, "change-log").length === 1 && within(meta, "change-log").length === 0,
+    "R6: Activity (change-log) lives in dialog-main, not in dialog-meta")
+  check(text(dialog).includes("Activity"), "R6: the change log is labelled Activity")
 
+  // Comments: read-only, and honest about the backend
+  const comments = within(main, "dialog-comments")
+  check(comments.length === 1, "R6: the Comments section is in the left pane")
+  check(text(comments[0]).trim() === "Comments are not available in james v1.2.0.",
+    "R6: Comments states the empty case verbatim (got " + JSON.stringify(text(comments[0]).trim()) + ")")
+  check(within(meta, "dialog-comments").length === 0, "R6: Comments is not in the right pane")
+
+  // an empty Declared.Notes draws no block: the notes block prints a value once, never a blank
+  check(byId("dialog-notes").length === 0,
+    "R6: an empty Declared.Notes renders no notes block (got " + byId("dialog-notes").length + ")")
+
+  // identity: id and adapter only; the title owns name and cost
+  check(Boolean(one("meta-id")) && Boolean(one("meta-adapter")),
+    "R6: the right pane carries the card id and adapter")
+  check(text(one("meta-id")).includes(detail.card.ID), "R6: meta-id prints show.card.ID")
+  check(text(one("meta-adapter")).includes(detail.card.Adapter), "R6: meta-adapter prints show.card.Adapter")
+  check(one("meta-name") === undefined && one("meta-cost") === undefined,
+    "R6: the right pane repeats neither Name nor Cost (the title owns them)")
+
+  // the facts moved right: declared, observed, watch, findings, commands are all in dialog-meta
+  for (const id of ["declared-rows", "observed-rows", "dialog-watch", "command-panel"]) {
+    check(within(meta, id).length === 1, "R6: " + id + " is inside dialog-meta")
+    check(within(main, id).length === 0, "R6: " + id + " is not in dialog-main")
+  }
   check(text(one("dialog-watch")).trim() === "not declared", "R6: a null Watch reads not declared")
   check(within(dialog, "detail-finding").length === 0, "R6: a card with no findings shows none")
 
@@ -795,6 +838,19 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(findings.length === detail.findings.length, "R7: the card's own findings render")
   check(findings[0].props["data-code"] === detail.findings[0].code, "R7: the finding code is shown")
   check(text(findings[0]).includes(detail.findings[0].fix), "R7: the finding fix is shown")
+  check(within(one("dialog-meta"), "detail-finding").length === detail.findings.length &&
+    within(one("dialog-main"), "detail-finding").length === 0,
+    "R7: findings live in dialog-meta, not in dialog-main")
+
+  // OPS-45: the description prints exactly once, under the title, and never as a Declared row
+  const notes = byId("dialog-notes")
+  check(notes.length === 1, "R7: dialog-notes renders exactly once (got " + notes.length + ")")
+  check(text(notes[0]).trim() === detail.card.Declared.Notes,
+    "R7: the notes block is Declared.Notes verbatim (got " + JSON.stringify(text(notes[0])) + ")")
+  check(text(one("card-dialog")).split(detail.card.Declared.Notes).length - 1 === 1,
+    "R7: the description text appears once in the whole dialog")
+  check(byId("declared-row").every((node) => node.props["data-key"] !== "Notes"),
+    "R7: no declared-row carries Notes")
   noRenderErrors("R7")
 }
 

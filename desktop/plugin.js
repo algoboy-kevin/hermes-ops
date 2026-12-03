@@ -313,10 +313,10 @@ function present(value) {
   return value !== null && value !== undefined && value !== ""
 }
 
-//: the Declared fields of §2.2, in the schema's order, with the label the rail shows
+//: the Declared fields of §2.2, in the schema's order, with the label the rail shows.
+//: `Notes` is not one of them: the dialog prints it once, under the title.
 const DECLARED_FIELDS = [
   ["Purpose", "Purpose"],
-  ["Notes", "Notes"],
   ["Keep", "Keep"],
   ["KeyPointer", "Key pointer"],
   ["LoginUser", "Login user"],
@@ -335,6 +335,13 @@ function declaredRows(card) {
   return DECLARED_FIELDS
     .filter((entry) => present(declared[entry[0]]))
     .map((entry) => ({ key: entry[0], label: entry[1], value: String(declared[entry[0]]) }))
+}
+
+/** `Declared.Notes`, printed exactly once (under the dialog's title): as sent, and nothing
+ *  at all when james sent none — the dialog never invents a description. */
+function notesText(card) {
+  const declared = (card && card.Declared) || {}
+  return present(declared.Notes) ? String(declared.Notes) : ""
 }
 
 //: the Observed fields of §2.2 — every one renders, with the dash when james sent ""
@@ -418,6 +425,7 @@ export const dialogModel = {
   present,
   DECLARED_FIELDS,
   declaredRows,
+  notesText,
   OBSERVED_FIELDS,
   observedRows,
   changeRows,
@@ -1004,10 +1012,12 @@ function CommandPanel({ commands, onCopy, copied, copyOk }) {
 }
 
 /**
- * The card dialog: one `GET /card/{id}` and nothing else. The left column carries the
- * card's own text (declared, observed, change log, findings, body); the right rail carries
- * the facts. Every card string comes from `dialogModel` and every command text from
- * `commandModel`, so the dialog cannot invent either.
+ * The card dialog: one `GET /card/{id}` and nothing else. `dialog-body` is a flex row of two
+ * panes: `dialog-main` on the left carries the card's own text (title, the description once,
+ * Activity from the ChangeLog, the read-only Comments state, the body), and `dialog-meta` on
+ * the right carries identity, Declared, Observed, Watch, findings and the command panel. Each
+ * pane scrolls on its own. Every card string comes from `dialogModel` and every command text
+ * from `commandModel`, so the dialog cannot invent either.
  */
 function CardDialog({ ctx, id, onClose }) {
   const [detail, setDetail] = useState(null)
@@ -1043,6 +1053,7 @@ function CardDialog({ ctx, id, onClose }) {
   const card = detail && detail.card ? detail.card : null
   const title = dialogModel.detailTitle(detail)
   const declared = dialogModel.declaredRows(card)
+  const notes = dialogModel.notesText(card)
   const observed = dialogModel.observedRows(card)
   const changes = dialogModel.changeRows(card)
   const findings = dialogModel.findingRows(detail && detail.findings)
@@ -1103,10 +1114,14 @@ function CardDialog({ ctx, id, onClose }) {
           }
         }, h(Codicon, { name: "close", size: "0.9rem" }))),
 
-      h("div", { style: { display: "flex", minHeight: 0, flex: 1 } },
+      // the two panes: the card's own text on the left, identity/facts/commands on the right
+      h("div", {
+        "data-testid": "dialog-body",
+        style: { display: "flex", flex: 1, minWidth: 0, minHeight: 0 }
+      },
         h("div", {
-          "data-testid": "dialog-body",
-          style: { flex: 1, minWidth: 0, overflow: "auto", padding: "22px 30px 36px" }
+          "data-testid": "dialog-main",
+          style: { flex: 1, minWidth: 0, overflow: "auto", padding: "22px 24px 36px" }
         },
           loading && !detail ? h("div", { "data-testid": "dialog-loading" }, h(Loader, null)) : null,
 
@@ -1159,61 +1174,15 @@ function CardDialog({ ctx, id, onClose }) {
                 }, cost)
                 : null),
 
-            card && card.Declared && card.Declared.Notes
+            notes
               ? h("div", {
                 key: "notes",
                 "data-testid": "dialog-notes",
                 style: { ...mutedText, marginTop: 6, whiteSpace: "pre-wrap" }
-              }, card.Declared.Notes)
+              }, notes)
               : null,
 
-            h("div", { key: "declared-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Declared"),
-            h("div", { key: "declared", "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
-              declared.length
-                ? declared.map((row) => h("div", {
-                  key: row.key,
-                  "data-testid": "declared-row",
-                  "data-key": row.key,
-                  style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
-                },
-                  h("span", { style: sectionLabel }, row.label),
-                  h("span", {
-                    "data-testid": "declared-value",
-                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
-                  }, row.value)))
-                : h("div", { style: mutedText }, "nothing declared")),
-
-            h("div", { key: "observed-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Observed"),
-            h("div", { key: "observed", "data-testid": "observed-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
-              observed.map((row) => h("div", {
-                key: row.key,
-                "data-testid": "observed-row",
-                "data-key": row.key,
-                style: { display: "grid", gridTemplateColumns: "120px minmax(0, 1fr)", gap: 8 }
-              },
-                h("span", { style: sectionLabel }, row.label),
-                h("span", {
-                  "data-testid": "observed-value",
-                  title: row.value === dialogModel.DASH ? undefined : row.value,
-                  style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-word" }
-                }, row.value)))),
-
-            h("div", { key: "watch-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Watch"),
-            h("div", {
-              key: "watch",
-              "data-testid": "dialog-watch",
-              style: { fontSize: 12, color: UI.text }
-            }, dialogModel.watchText(card)),
-
-            h(CommandPanel, {
-              key: "commands",
-              commands,
-              onCopy: copy,
-              copied,
-              copyOk: copyState.ok
-            }),
-
-            h("div", { key: "log-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Change log"),
+            h("div", { key: "activity-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Activity"),
             h("div", { key: "log", "data-testid": "change-log" },
               changes.length
                 ? changes.map((row, index) => h("div", {
@@ -1237,8 +1206,83 @@ function CardDialog({ ctx, id, onClose }) {
                   }, row.at)))
                 : h("div", { style: mutedText }, "no change recorded")),
 
-            h("div", { key: "findings-label", style: { ...sectionLabel, margin: "18px 0 6px" } }, "Findings"),
-            h("div", { key: "findings" },
+            h("div", { key: "comments-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Comments"),
+            h("div", {
+              key: "comments",
+              "data-testid": "dialog-comments",
+              style: mutedText
+            }, "Comments are not available in james v1.2.0."),
+
+            detail.body
+              ? h("div", { key: "body" },
+                h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } },
+                  detail.section ? "Body \u00b7 " + detail.section : "Body"),
+                h("div", {
+                  "data-testid": "dialog-body-text",
+                  style: { ...mono, fontSize: 11.5, color: UI.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }
+                }, detail.body))
+              : null
+          ] : null),
+
+        detail
+          ? h("aside", {
+            "data-testid": "dialog-meta",
+            "aria-label": "card facts",
+            style: {
+              width: "min(22rem, 40%)", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
+              overflow: "auto", padding: "16px 14px 24px", display: "flex",
+              flexDirection: "column", gap: 12, minHeight: 0
+            }
+          },
+            h("div", { "data-testid": "meta-id" },
+              h("div", { style: sectionLabel }, "Id"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
+                dialogModel.shown(card && card.ID))),
+            h("div", { "data-testid": "meta-adapter" },
+              h("div", { style: sectionLabel }, "Adapter"),
+              h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
+                dialogModel.shown(card && card.Adapter))),
+
+            h("div", { "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Declared"),
+              declared.length
+                ? declared.map((row) => h("div", {
+                  key: row.key,
+                  "data-testid": "declared-row",
+                  "data-key": row.key,
+                  style: { display: "grid", gridTemplateColumns: "86px minmax(0, 1fr)", gap: 8 }
+                },
+                  h("span", { style: sectionLabel }, row.label),
+                  h("span", {
+                    "data-testid": "declared-value",
+                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                  }, row.value)))
+                : h("div", { style: mutedText }, "nothing declared")),
+
+            h("div", { "data-testid": "observed-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Observed"),
+              observed.map((row) => h("div", {
+                key: row.key,
+                "data-testid": "observed-row",
+                "data-key": row.key,
+                style: { display: "grid", gridTemplateColumns: "86px minmax(0, 1fr)", gap: 8 }
+              },
+                h("span", { style: sectionLabel }, row.label),
+                h("span", {
+                  "data-testid": "observed-value",
+                  title: row.value === dialogModel.DASH ? undefined : row.value,
+                  style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                }, row.value)))),
+
+            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Watch"),
+              h("div", {
+                "data-testid": "dialog-watch",
+                style: { fontSize: 12, color: UI.text }
+              }, dialogModel.watchText(card))),
+
+            h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+              h("div", { style: sectionLabel }, "Findings"),
               findings.length
                 ? findings.map((row, index) => h("div", {
                   key: row.code + ":" + index,
@@ -1266,41 +1310,13 @@ function CardDialog({ ctx, id, onClose }) {
                   row.fix ? h("div", { style: mutedText }, "fix: " + row.fix) : null))
                 : h("div", { style: mutedText }, "none")),
 
-            detail.body
-              ? h("div", { key: "body" },
-                h("div", { style: { ...sectionLabel, margin: "18px 0 6px" } },
-                  detail.section ? "Body \u00b7 " + detail.section : "Body"),
-                h("div", {
-                  "data-testid": "dialog-body-text",
-                  style: { ...mono, fontSize: 11.5, color: UI.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }
-                }, detail.body))
-              : null
-          ] : null),
-
-        detail
-          ? h("aside", {
-            "data-testid": "dialog-meta",
-            "aria-label": "card facts",
-            style: {
-              width: "16rem", flexShrink: 0, borderLeft: "1px solid " + UI.stroke,
-              overflow: "auto", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 12
-            }
-          },
-            h("div", { "data-testid": "meta-id" },
-              h("div", { style: sectionLabel }, "Id"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
-                dialogModel.shown(card && card.ID))),
-            h("div", { "data-testid": "meta-name" },
-              h("div", { style: sectionLabel }, "Name"),
-              h("div", { style: { fontSize: 12, color: UI.text } }, dialogModel.shown(card && card.Name))),
-            h("div", { "data-testid": "meta-adapter" },
-              h("div", { style: sectionLabel }, "Adapter"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
-                dialogModel.shown(card && card.Adapter))),
-            h("div", { "data-testid": "meta-cost" },
-              h("div", { style: sectionLabel }, "Cost per day"),
-              h("div", { style: { ...mono, fontSize: 12, color: UI.text, fontVariantNumeric: "tabular-nums" } },
-                cost || dialogModel.DASH)))
+            h(CommandPanel, {
+              key: "commands",
+              commands,
+              onCopy: copy,
+              copied,
+              copyOk: copyState.ok
+            }))
           : null)))
 }
 
