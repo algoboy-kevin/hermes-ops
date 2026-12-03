@@ -1,0 +1,52 @@
+{
+  "body": "",
+  "card": {
+    "Adapter": "aws",
+    "ChangeLog": [
+      {
+        "At": "",
+        "Field": "state",
+        "How": "james import-ops",
+        "Verb": "observe"
+      }
+    ],
+    "Declared": {
+      "DesiredBuild": "",
+      "HourlyRate": "",
+      "Keep": true,
+      "KeyPointer": "~/.ssh/kevin-tailscale-tokyo.pem",
+      "LoginUser": "ubuntu",
+      "MonthlyRate": "",
+      "Notes": "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24",
+      "Port": 22,
+      "Purpose": "STORAGE1 8GiB ARM fit test",
+      "RateSource": "catalog",
+      "Route": ""
+    },
+    "ID": "gms-storage1-fit",
+    "Name": "gms-storage1-fit",
+    "Observed": {
+      "Address": "",
+      "ProviderID": "i-080a2beab250eb953",
+      "RunningBuild": "",
+      "Size": "t4g.large",
+      "Specs": "2 vCPU / 7802 MiB",
+      "State": "stopped"
+    },
+    "Watch": null
+  },
+  "command": "show",
+  "cost_per_day": "?",
+  "findings": [
+    {
+      "code": "watch_not_configured",
+      "field": "derived.freshness",
+      "fix": "declare a watch source and run the read verb again",
+      "message": "no watched process or path is declared",
+      "severity": "warning"
+    }
+  ],
+  "ok": true,
+  "schema": 1,
+  "section": ""
+}
