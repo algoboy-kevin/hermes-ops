@@ -1,0 +1,44 @@
+{
+  "body": "",
+  "card": {
+    "Adapter": "digitalocean",
+    "ChangeLog": [
+      {
+        "At": "",
+        "Field": "state",
+        "How": "doctl compute droplet list",
+        "Verb": "observe"
+      }
+    ],
+    "Declared": {
+      "DesiredBuild": "",
+      "HourlyRate": "0.05",
+      "Keep": false,
+      "KeyPointer": "",
+      "LoginUser": "",
+      "MonthlyRate": "",
+      "Notes": "",
+      "Port": 0,
+      "Purpose": "record calls",
+      "RateSource": "manual",
+      "Route": ""
+    },
+    "ID": "gms-recorder",
+    "Name": "gms-recorder",
+    "Observed": {
+      "Address": "10.0.0.4",
+      "ProviderID": "398124477",
+      "RunningBuild": "82ddc55",
+      "Size": "s-1vcpu-1gb",
+      "Specs": "1 vCPU / 1024 MiB",
+      "State": "running"
+    },
+    "Watch": null
+  },
+  "command": "show",
+  "cost_per_day": "1.20",
+  "findings": [],
+  "ok": true,
+  "schema": 1,
+  "section": ""
+}

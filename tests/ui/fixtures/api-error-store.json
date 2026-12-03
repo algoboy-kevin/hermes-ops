@@ -1,0 +1,8 @@
+{
+  "body": {
+    "code": "store_unavailable",
+    "error": "james reports that its store is not readable, so no card data is available. Initialise the store in a terminal, then reopen the page.",
+    "fix": "james init --yes"
+  },
+  "status": 503
+}
