@@ -189,7 +189,7 @@ def test_core_section_is_pure() -> None:
 #: are gone; `countRows`, `totalOf`, `adapterOptions`, `dayCost`, `asRows`, `errorCode`,
 #: `errorMessage`, `errorFix`, `errorText` and `versionLabels` are new, and the paths are now
 #: `/status`, `/cards`, `/info` and `/card/{id}`. Any further core change must fail this test.
-CORE_SHA256 = "c594b34ce9141d371749b3e30aa93a2a04e52e0244a3e434eab28d5363bb2da5"
+CORE_SHA256 = "0c09c7c54dcbebbada8e0b2bdeeecb3197d7bde0859fe0015df2a0662b2b2442"
 
 
 def core_bytes(text: str) -> bytes:

@@ -54,7 +54,7 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "1.0.1"
+const VERSION = "1.0.2"
 
 //: presentation only: james owns the state vocabulary (`status.counts[].state`), so this
 //: map is an accent lookup, never a list of states. An unknown state renders neutral grey.
@@ -167,7 +167,7 @@ function errorText(code, message, fix) {
   if (code === "james_missing") {
     return {
       title: "james is not installed",
-      description: "Install james v1.2.0, then reopen this page."
+      description: "Install james v1.3.0, then reopen this page."
     }
   }
   if (code === "store_unavailable") {
@@ -376,6 +376,69 @@ function changeRows(card) {
   }))
 }
 
+//: How the page phrases a change-log verb. A verb outside these two maps keeps james' own
+//: word: the pane states what was recorded and never invents a friendlier verb.
+const VERB_LEADS = { observe: "observed", set: "set", "import-ops": "imported", adopt: "adopted", sync: "synced" }
+const VERB_STANDALONE = { new: "created the card", start: "planned start", stop: "planned stop", destroy: "planned destroy" }
+
+/** The verb's own words, and whether the row still prints the field after them. */
+function verbParts(verb, field) {
+  const word = text(verb)
+  const name = text(field)
+  if (!word) return { lead: DASH, field: "" }
+  if (VERB_STANDALONE[word]) return { lead: VERB_STANDALONE[word], field: "" }
+  return { lead: VERB_LEADS[word] || word, field: name }
+}
+
+/** The Activity pane's date rule. `at` is james' own stamp: a relative phrase when it parses,
+ *  the stamp itself when it does not, `no date` when james recorded none. Never a guess. */
+const NO_DATE = "no date"
+const NO_DATE_TITLE = "james recorded no timestamp for this entry (import-ops)"
+
+function relativeTime(at, nowIso) {
+  const raw = text(at)
+  if (!raw) return { text: NO_DATE, title: NO_DATE_TITLE }
+  const then = Date.parse(raw)
+  const now = Date.parse(text(nowIso))
+  if (!Number.isFinite(then) || !Number.isFinite(now) || then > now) return { text: raw, title: raw }
+  const seconds = Math.floor((now - then) / 1000)
+  if (seconds < 60) return { text: "under a min ago", title: raw }
+  if (seconds < 3600) return { text: Math.floor(seconds / 60) + " min ago", title: raw }
+  if (seconds < 86400) return { text: Math.floor(seconds / 3600) + " h ago", title: raw }
+  if (seconds < 30 * 86400) {
+    const days = Math.floor(seconds / 86400)
+    return { text: days + (days === 1 ? " day ago" : " days ago"), title: raw }
+  }
+  return { text: raw.slice(0, 10), title: raw }
+}
+
+/** One Activity row: what happened (verb, field) and when. `how` is carried for the row's
+ *  expand only — it is never part of the collapsed line. `nowIso` is injected, so the phrase
+ *  is a pure function of the payload and one clock reading (no timer, no polling). */
+function activityRows(card, nowIso) {
+  const log = card && Array.isArray(card.change_log) ? card.change_log : []
+  return log.map((row) => {
+    const parts = verbParts(row && row.verb, row && row.field)
+    return {
+      verb: text(row && row.verb),
+      field: text(row && row.field),
+      lead: parts.lead,
+      fieldText: parts.field,
+      how: shown(row && row.how),
+      when: relativeTime(row && row.at, nowIso)
+    }
+  })
+}
+
+/** The expanded row's one line: the source james recorded, verbatim and selectable. */
+function sourceLine(row) {
+  return "source: " + shown(row && row.how)
+}
+
+const COMMENTS_NOTE = "Comments are not a james surface yet (parked in issue #81)."
+const HISTORY_HELP =
+  "Activity rows are the card's change log. Verb and date are james' own fields; click a row for the exact source."
+
 /** `findings[]` (status, show or check): the named fields verbatim; a null array is no rows. */
 function findingRows(list) {
   const rows = Array.isArray(list) ? list : []
@@ -429,6 +492,16 @@ export const dialogModel = {
   OBSERVED_FIELDS,
   observedRows,
   changeRows,
+  VERB_LEADS,
+  VERB_STANDALONE,
+  verbParts,
+  NO_DATE,
+  NO_DATE_TITLE,
+  relativeTime,
+  activityRows,
+  sourceLine,
+  COMMENTS_NOTE,
+  HISTORY_HELP,
   findingRows,
   detailTitle,
   watchText,
@@ -453,7 +526,7 @@ export const dialogModel = {
  */
 
 //: What the panel says about james' operation state. Honest, and nothing more: no polling.
-const STATE_NOTE = "james v1.2.0 does not report active operations; this panel prepares" +
+const STATE_NOTE = "james does not report active operations; this panel prepares" +
   " commands only."
 
 //: What every billed verb says about its two transient scope fields.
@@ -1138,7 +1211,8 @@ function ActionDialog({ show, actionKey, onClose }) {
 /**
  * The card dialog: one `GET /card/{id}` and nothing else. `dialog-body` is a flex row of two
  * panes: `dialog-main` on the left carries the card's own text (title, the description once,
- * Activity from the ChangeLog, the read-only Comments state, the body), and `dialog-meta` on
+ * the history pane — Activity as verb+date rows with the source behind a per-row expand,
+ * beside the read-only Comments tab — and the body), and `dialog-meta` on
  * the right carries identity, Declared, Observed, Watch, findings and the command panel. Each
  * pane scrolls on its own. Every card string comes from `dialogModel` and every command text
  * from `commandModel`, so the dialog cannot invent either.
@@ -1151,6 +1225,10 @@ function CardDialog({ ctx, id, onClose }) {
   // so Escape can close the action dialog without closing the card. No command is ever
   // executed: `copyText` in the action dialog is the only effect a command can have.
   const [actionKey, setActionKey] = useState("")
+  // View state for the history pane (OPS-51): which tab is showing and which Activity row is
+  // expanded. Neither is a card fact and neither is ever sent anywhere.
+  const [historyTab, setHistoryTab] = useState("activity")
+  const [openRow, setOpenRow] = useState(-1)
 
   // One GET per (ctx, id). `alive` is false once this run is over, so a late answer for a
   // previous id — or one that lands after unmount — cannot touch the dialog.
@@ -1184,7 +1262,7 @@ function CardDialog({ ctx, id, onClose }) {
   const declared = dialogModel.declaredRows(card)
   const notes = dialogModel.notesText(card)
   const observed = dialogModel.observedRows(card)
-  const changes = dialogModel.changeRows(card)
+  const changes = dialogModel.activityRows(card, new Date().toISOString())
   const findings = dialogModel.findingRows(detail && detail.findings)
   const tone = core.stateColor(title.state)
   const cost = core.dayCost(title.cost)
@@ -1306,36 +1384,106 @@ function CardDialog({ ctx, id, onClose }) {
               }, notes)
               : null,
 
-            h("div", { key: "activity-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Activity"),
-            h("div", { key: "log", "data-testid": "change-log" },
-              changes.length
-                ? changes.map((row, index) => h("div", {
-                  key: row.field + ":" + index,
-                  "data-testid": "change-row",
+            h("div", { key: "history", "data-testid": "history-pane", style: { marginTop: 22 } },
+              h("div", {
+                "data-testid": "history-tabs",
+                role: "tablist",
+                "aria-label": "card history",
+                style: {
+                  display: "flex", alignItems: "center", gap: 2,
+                  borderBottom: "1px solid " + UI.stroke
+                }
+              },
+                h("button", {
+                  type: "button",
+                  role: "tab",
+                  "data-testid": "tab-activity",
+                  "aria-selected": historyTab === "activity" ? "true" : "false",
+                  onClick: () => setHistoryTab("activity"),
                   style: {
-                    display: "grid", gridTemplateColumns: "110px 80px minmax(0, 1fr) 150px",
-                    gap: 8, padding: "4px 0", borderTop: "1px solid " + UI.stroke,
-                    fontSize: 11.5, alignItems: "baseline"
+                    background: "transparent", border: 0, marginBottom: -1, padding: "7px 9px",
+                    borderBottom: "2px solid " + (historyTab === "activity" ? UI.text : "transparent"),
+                    fontSize: 11, fontWeight: historyTab === "activity" ? 650 : 500,
+                    letterSpacing: "0.02em", color: historyTab === "activity" ? UI.text : UI.quaternary,
+                    cursor: "pointer"
                   }
-                },
-                  h("span", { style: { ...mono, color: UI.text } }, row.field),
-                  h("span", { "data-testid": "change-verb", style: { color: UI.tertiary } }, row.verb),
-                  h("span", {
-                    "data-testid": "change-how",
-                    style: { ...mono, fontSize: 11, color: UI.text, wordBreak: "break-word" }
-                  }, row.how),
-                  h("span", {
-                    "data-testid": "change-at",
-                    style: { ...mono, fontSize: 10.5, color: UI.quaternary }
-                  }, row.at)))
-                : h("div", { style: mutedText }, "no change recorded")),
+                }, "Activity \u00b7 " + changes.length),
+                h("button", {
+                  type: "button",
+                  role: "tab",
+                  "data-testid": "tab-comments",
+                  "aria-selected": "false",
+                  "aria-disabled": "true",
+                  disabled: true,
+                  title: dialogModel.COMMENTS_NOTE,
+                  style: {
+                    background: "transparent", border: 0, marginBottom: -1, padding: "7px 9px",
+                    borderBottom: "2px solid transparent", fontSize: 11, fontWeight: 500,
+                    letterSpacing: "0.02em", color: UI.quaternary, cursor: "not-allowed"
+                  }
+                }, "Comments \u00b7 " + dialogModel.DASH),
+                h("span", {
+                  "data-testid": "history-help",
+                  title: dialogModel.HISTORY_HELP,
+                  "aria-label": "about this history pane",
+                  role: "img",
+                  style: {
+                    marginLeft: "auto", display: "inline-flex", alignItems: "center",
+                    color: UI.quaternary, cursor: "help"
+                  }
+                }, h(Codicon, { name: "question", size: "0.85rem" }))),
 
-            h("div", { key: "comments-label", style: { ...sectionLabel, margin: "22px 0 6px" } }, "Comments"),
-            h("div", {
-              key: "comments",
-              "data-testid": "dialog-comments",
-              style: mutedText
-            }, "Comments are not available in james v1.3.0."),
+              historyTab === "activity"
+                ? h("div", {
+                  key: "log",
+                  role: "tabpanel",
+                  "aria-label": "activity",
+                  "data-testid": "change-log",
+                  style: { paddingTop: 2 }
+                },
+                  changes.length
+                    ? changes.map((row, index) => h("div", { key: "row:" + index },
+                      h("button", {
+                        type: "button",
+                        "data-testid": "change-row",
+                        "aria-expanded": openRow === index ? "true" : "false",
+                        onClick: () => setOpenRow(openRow === index ? -1 : index),
+                        style: {
+                          display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 10,
+                          alignItems: "baseline", width: "100%", textAlign: "left",
+                          padding: "6px 0", background: "transparent", cursor: "pointer",
+                          border: 0, borderTop: "1px solid " + UI.stroke, color: UI.text
+                        }
+                      },
+                        h("span", { style: { fontSize: 12, minWidth: 0, wordBreak: "break-word" } },
+                          h("span", { "data-testid": "change-verb" }, row.lead + (row.fieldText ? " " : "")),
+                          row.fieldText
+                            ? h("span", {
+                              "data-testid": "change-field",
+                              style: { ...mono, fontSize: 11.5, color: UI.text }
+                            }, row.fieldText)
+                            : null),
+                        h("span", {
+                          "data-testid": "change-at",
+                          title: row.when.title,
+                          style: { ...mono, fontSize: 10.5, color: UI.quaternary, whiteSpace: "nowrap" }
+                        }, row.when.text)),
+                      openRow === index
+                        ? h("div", {
+                          "data-testid": "change-source",
+                          style: {
+                            ...mono, fontSize: 11, color: UI.tertiary, padding: "0 0 8px",
+                            whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text"
+                          }
+                        }, dialogModel.sourceLine(row))
+                        : null))
+                    : h("div", { style: { ...mutedText, padding: "10px 0" } }, "no activity recorded"))
+                : null,
+
+              h("div", {
+                "data-testid": "history-note",
+                style: { ...mutedText, fontSize: 10.5, marginTop: 10 }
+              }, dialogModel.COMMENTS_NOTE)),
 
             detail.body
               ? h("div", { key: "body" },
