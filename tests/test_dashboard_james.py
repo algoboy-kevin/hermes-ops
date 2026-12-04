@@ -81,10 +81,16 @@ SHOW_ID = "gms-storage1-fit"
 LIST = {
     "schema": 1, "command": "list", "ok": True,
     "cards": [
+        # james v1.4.0 row shape: the two R37 members ride on every row, "" when the
+        # card never observed them.
         {"id": "gms-recorder", "name": "gms-recorder", "adapter": "digitalocean",
-         "state": "running", "cost_per_day": "1.20"},
+         "state": "running", "account": "default", "region": "sgp1",
+         "path": "machines/gms-recorder.yaml", "cost_per_day": "1.20",
+         "size": "s-1vcpu-1gb", "specs": "1 vCPU / 1024 MiB", "stale": False},
         {"id": "gms-storage1-fit", "name": "gms-storage1-fit", "adapter": "aws",
-         "state": "stopped", "cost_per_day": "?"},
+         "state": "stopped", "account": "default", "region": "ap-northeast-1",
+         "path": "machines/gms-storage1-fit.yaml", "cost_per_day": "?",
+         "size": "t4g.large", "specs": "2 vCPU / 7802 MiB", "stale": True},
     ],
     # james emits null, not []: the page must render "none", never a row.
     "findings": None,
@@ -147,10 +153,13 @@ SHOW_RECORDER = {
             "key_pointer": "", "login_user": "", "port": 0, "route": "",
             "hourly_rate": "0.05", "monthly_rate": "", "rate_source": "manual",
             "desired_build": "",
+            "desired_builds": {"gms": "v0.2.0", "gmd": "v0.3.1"},
         },
         "observed": {
             "state": "running", "address": "10.0.0.4", "size": "s-1vcpu-1gb",
             "specs": "1 vCPU / 1024 MiB", "running_build": "82ddc55",
+            "workloads": [{"name": "gms", "version": "v0.1.2-dev-aff9ff8"},
+                          {"name": "gmd", "version": "v0.3.1"}],
             "provider_id": "398124477",
         },
         "watch": None,

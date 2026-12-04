@@ -142,7 +142,11 @@ def test_the_fixture_carries_the_shapes_the_page_reads(monkeypatch,
     # /cards: list.cards[] keys are lowercase; a null findings stays null
     cards = payloads["api-cards"]
     assert set(cards) == {"schema", "command", "ok", "cards", "findings"}
-    assert set(cards["cards"][0]) == {"id", "name", "adapter", "state", "cost_per_day"}
+    # v1.4.0 rows carry the machine's shape: the two R37 members are joined by the
+    # scope and staleness fields the page already reads from the same row.
+    assert set(cards["cards"][0]) == {
+        "id", "name", "adapter", "state", "account", "region", "path",
+        "cost_per_day", "size", "specs", "stale"}
     assert cards["findings"] is None
     assert [card["cost_per_day"] for card in cards["cards"]] == ["1.20", "?"]
 

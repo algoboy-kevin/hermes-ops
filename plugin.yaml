@@ -1,5 +1,5 @@
 name: ops
-version: 1.0.3
+version: 1.0.4
 description: "Desktop page over `james --json`: the cloud machines you keep, with cost per day, state, specs and what changed. Read-only: seven GET routes, no tools, no hooks, no CLI verbs."
 author: kevin
 kind: standalone

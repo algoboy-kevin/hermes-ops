@@ -54,7 +54,7 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "1.0.3"
+const VERSION = "1.0.4"
 
 //: presentation only: james owns the state vocabulary (`status.counts[].state`), so this
 //: map is an accent lookup, never a list of states. An unknown state renders neutral grey.
@@ -334,9 +334,24 @@ const DECLARED_FIELDS = [
  *  string and stays text — the page never opens it. */
 function declaredRows(card) {
   const declared = (card && card.declared) || {}
-  return DECLARED_FIELDS
+  const rows = DECLARED_FIELDS
     .filter((entry) => present(declared[entry[0]]))
     .map((entry) => ({ key: entry[0], label: entry[1], value: String(declared[entry[0]]) }))
+  // `declared.desired_builds` (james v1.4.0) is a name-keyed map, so it has no
+  // DECLARED_FIELDS member and is appended here. James omits the member when the card
+  // declares none: absence is no row at all, never an empty value.
+  const builds = workloadList(declared.desired_builds)
+  if (builds) rows.push({ key: "desired_builds", label: "Workloads", value: builds })
+  return rows
+}
+
+/** `desired_builds` / `workloads` as one readable line: `gms v0.2.0 · gmd v0.3.1`. The
+ *  versions are printed exactly as james sent them — a tag or a semver, never converted. */
+function workloadList(value) {
+  if (value === null || typeof value !== "object") return ""
+  const names = Object.keys(value)
+  if (!names.length) return ""
+  return names.map((name) => name + " " + String(value[name])).join(" \u00b7 ")
 }
 
 /** `declared.notes`, printed exactly once (under the dialog's title): as sent, and nothing
@@ -373,12 +388,23 @@ function specsShort(specs) {
 /** Observed: the six fields, each as sent. An empty address reads `—`, never a guess. */
 function observedRows(card) {
   const observed = (card && card.observed) || {}
-  return OBSERVED_FIELDS.map((entry) => {
+  const rows = OBSERVED_FIELDS.map((entry) => {
     const raw = observed[entry[0]]
     // the one shortened value: a declared `N MiB` specs string, converted and nothing more
     const value = entry[0] === "specs" ? specsShort(raw) : shown(raw)
     return { key: entry[0], label: entry[1], value: shown(value) }
   })
+  // `observed.workloads` (james v1.4.0): the list in file order, one line, versions
+  // verbatim. Omitted when the card observed none — no placeholder, no dash.
+  const workloads = Array.isArray(observed.workloads) ? observed.workloads : []
+  if (workloads.length) {
+    rows.push({
+      key: "workloads",
+      label: "Workloads",
+      value: workloads.map((entry) => shown(entry && entry.name) + " " + shown(entry && entry.version)).join(" \u00b7 ")
+    })
+  }
+  return rows
 }
 
 /** `show.card.change_log[]`: field, verb, how (kept verbatim) and the stamp. Live `At` is
@@ -508,6 +534,7 @@ export const dialogModel = {
   notesText,
   OBSERVED_FIELDS,
   observedRows,
+  workloadList,
   specsShort,
   SPECS_PATTERN,
   changeRows,
@@ -949,13 +976,18 @@ function FilterMenu({ adapters, filters, onAdapter, onClear }) {
  * Everything inside is a `list.cards[]` field printed as sent — id, name, adapter, state
  * and cost_per_day. There is no join to `status.*` and no derived mark.
  *
- * Size and specs are NOT in a list row (james sends them only on `show`), so the tile cannot
- * carry them without one extra read per tile — the card view owns them instead (OPS-52).
+ * Since james v1.4.0 a `list --json` row carries `size` and `specs` verbatim, so the tile
+ * shows the machine it is: the provider size beside the adapter badge and the cpu/memory
+ * short (OPS-53). Both are james' own strings — `specs` goes through the same unit-only
+ * conversion the card view uses, and a row without them renders no empty chip.
  */
 function Tile({ card, onSelect }) {
   const state = card.state
   const tone = core.stateColor(state)
   const cost = core.dayCost(card.cost_per_day)
+  // james v1.4.0 rows carry `specs`; "" means the card never observed it, and an empty
+  // chip would read as a value, so it renders nothing at all.
+  const specs = card.specs ? dialogModel.specsShort(card.specs) : ""
   const label = core.stateLabel(state)
   const unpriced = cost === "? /day"
   return h("button", {
@@ -979,6 +1011,14 @@ function Tile({ card, onSelect }) {
         className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px font-mono text-[10px] " +
           "text-(--ui-text-quaternary)"
       }, card.adapter || ""),
+      card.size
+        ? h("span", {
+          "data-testid": "tile-size",
+          title: "observed.size, the provider's own slug",
+          className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px font-mono text-[10px] " +
+            "text-(--ui-text-tertiary)"
+        }, card.size)
+        : null,
       label
         ? h("span", {
           "data-testid": "tile-state",
@@ -998,6 +1038,13 @@ function Tile({ card, onSelect }) {
     }, card.name || card.id || ""),
 
     h("div", { className: "mt-0.5 flex flex-wrap items-center gap-1 text-[0.625rem] text-(--ui-text-tertiary)" },
+      specs
+        ? h("span", {
+          "data-testid": "chip-specs",
+          className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px font-mono tabular-nums",
+          title: "observed.specs, converted from MiB to GiB (no rounding)"
+        }, specs)
+        : null,
       cost
         ? h("span", {
           "data-testid": "chip-cost",
