@@ -46,12 +46,12 @@ criteria:
     evidence_level: none
     evidence: ""
   - id: R45.8
-    text: "a fleet tile shows adapter, provider slug and specs, and its cost chip always carries a unit; `cost_per_day` of `?` renders `? /day` with a no-declared-rate tooltip and no bare `?` is rendered"
+    text: "a fleet tile shows its adapter as a chip and a cost chip that always carries a unit; `cost_per_day` of `?` renders `? /day` with a no-declared-rate tooltip and no bare `?` is rendered anywhere"
     state: not_run
     evidence_level: none
     evidence: ""
   - id: R45.9
-    text: "the tile specs value is a pure unit conversion or the payload verbatim: `7802 MiB` renders `7.6 GiB`, `8192 MiB` renders `8 GiB`, an unmatched string renders unchanged, and no value is rounded"
+    text: "the Observed Specs value is a pure unit conversion or the payload verbatim: `7802 MiB` renders `7.6 GiB`, `8192 MiB` renders `8 GiB`, an unmatched string renders unchanged, and no value is rounded"
     state: not_run
     evidence_level: none
     evidence: ""
@@ -71,3 +71,9 @@ body: |
   adapter, slug and specs (issues #15, #16). Stateful controls are deferred by owner
   ruling: no operation journal exists, so buttons stay state-aware from `observed.state`
   and never animate.
+
+  Tile scope, 2026-12-04 (OPS-52): `list.cards[]` carries id, name, adapter, state, account,
+  region, path, cost_per_day and stale — no `size` and no `specs`, which james sends only on
+  `show`. Showing them on a tile would cost one extra read per tile, so the card view owns
+  them and the tile carries what a list row actually has. The list-row gap is filed on
+  go-james.

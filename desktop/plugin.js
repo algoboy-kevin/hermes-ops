@@ -54,7 +54,7 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "1.0.2"
+const VERSION = "1.0.3"
 
 //: presentation only: james owns the state vocabulary (`status.counts[].state`), so this
 //: map is an accent lookup, never a list of states. An unknown state renders neutral grey.
@@ -129,7 +129,9 @@ function activeFilterCount(filters) {
 function dayCost(value) {
   if (value === null || value === undefined || value === "") return ""
   const text = String(value)
-  return text === "?" ? "?" : text + "/day"
+  // the unit is part of the chip (OPS-52): a bare `?` reads as a broken glyph, so an unpriced
+  // card says `? /day` and a priced one `$1.20 /day`. james' own number is printed verbatim.
+  return text === "?" ? "? /day" : "$" + text + " /day"
 }
 
 /** A james array field, or none: a `null` array renders as "none", never as a row. */
@@ -354,14 +356,29 @@ const OBSERVED_FIELDS = [
   ["provider_id", "Provider id"]
 ]
 
+/** `observed.specs` shortened by UNIT CONVERSION ONLY (OPS-52): `2 vCPU / 7802 MiB` reads
+ *  `2 vCPU · 7.6 GiB`. Anything that does not match the one pattern is returned untouched —
+ *  the page never rounds a declared value into a different machine size. It lives in the
+ *  dialog model, not the core, so the dialog section stays importable on its own. */
+const SPECS_PATTERN = /^(\d+)\s*vCPU\s*\/\s*(\d+)\s*MiB$/
+
+function specsShort(specs) {
+  const raw = specs === null || specs === undefined ? "" : String(specs)
+  const match = SPECS_PATTERN.exec(raw.trim())
+  if (!match) return raw
+  const gib = Math.round((Number(match[2]) / 1024) * 10) / 10
+  return match[1] + " vCPU \u00b7 " + String(gib).replace(/\.0$/, "") + " GiB"
+}
+
 /** Observed: the six fields, each as sent. An empty address reads `—`, never a guess. */
 function observedRows(card) {
   const observed = (card && card.observed) || {}
-  return OBSERVED_FIELDS.map((entry) => ({
-    key: entry[0],
-    label: entry[1],
-    value: shown(observed[entry[0]])
-  }))
+  return OBSERVED_FIELDS.map((entry) => {
+    const raw = observed[entry[0]]
+    // the one shortened value: a declared `N MiB` specs string, converted and nothing more
+    const value = entry[0] === "specs" ? specsShort(raw) : shown(raw)
+    return { key: entry[0], label: entry[1], value: shown(value) }
+  })
 }
 
 /** `show.card.change_log[]`: field, verb, how (kept verbatim) and the stamp. Live `At` is
@@ -491,6 +508,8 @@ export const dialogModel = {
   notesText,
   OBSERVED_FIELDS,
   observedRows,
+  specsShort,
+  SPECS_PATTERN,
   changeRows,
   VERB_LEADS,
   VERB_STANDALONE,
@@ -929,12 +948,16 @@ function FilterMenu({ adapters, filters, onAdapter, onClear }) {
  * One machine: a single button, accent border in the state colour, dimmed when destroyed.
  * Everything inside is a `list.cards[]` field printed as sent — id, name, adapter, state
  * and cost_per_day. There is no join to `status.*` and no derived mark.
+ *
+ * Size and specs are NOT in a list row (james sends them only on `show`), so the tile cannot
+ * carry them without one extra read per tile — the card view owns them instead (OPS-52).
  */
 function Tile({ card, onSelect }) {
   const state = card.state
   const tone = core.stateColor(state)
   const cost = core.dayCost(card.cost_per_day)
   const label = core.stateLabel(state)
+  const unpriced = cost === "? /day"
   return h("button", {
     type: "button",
     "data-testid": "card-tile",
@@ -952,7 +975,9 @@ function Tile({ card, onSelect }) {
     h("div", { className: "flex items-center gap-2" },
       h("span", {
         "data-testid": "tile-adapter",
-        className: "font-mono text-[10px] text-(--ui-text-quaternary)"
+        title: "adapter, as james reports it",
+        className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px font-mono text-[10px] " +
+          "text-(--ui-text-quaternary)"
       }, card.adapter || ""),
       label
         ? h("span", {
@@ -976,8 +1001,11 @@ function Tile({ card, onSelect }) {
       cost
         ? h("span", {
           "data-testid": "chip-cost",
+          "data-unpriced": unpriced ? "true" : "false",
           className: "rounded-full bg-(--ui-bg-quaternary) px-1.5 py-px tabular-nums",
-          title: "cost_per_day, as james reports it"
+          title: unpriced
+            ? "cost_per_day: james found no declared rate for this card"
+            : "cost_per_day, as james reports it"
         }, cost)
         : null))
 }

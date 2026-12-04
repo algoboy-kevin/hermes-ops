@@ -142,7 +142,7 @@ test("test_observed_rows_always_render_and_dash_the_empty", () => {
   assert.equal(value("state"), "running")
   assert.equal(value("address"), "10.0.0.4")
   assert.equal(value("size"), "s-1vcpu-1gb")
-  assert.equal(value("specs"), "1 vCPU / 1024 MiB")
+  assert.equal(value("specs"), "1 vCPU \u00b7 1 GiB", "OPS-52: the specs row is the GiB conversion")
   assert.equal(value("running_build"), "82ddc55")
   assert.equal(value("provider_id"), "398124477")
 
@@ -256,10 +256,11 @@ test("test_the_computed_renderers_are_not_in_the_model", () => {
   // what is left is the named-field reader set
   assert.deepEqual(Object.keys(dialogModel).sort(), [
     "COMMENTS_NOTE", "DASH", "DECLARED_FIELDS", "HISTORY_HELP", "NOT_DECLARED", "NO_DATE",
-    "NO_DATE_TITLE", "OBSERVED_FIELDS", "REFRESH_TITLE", "VERB_LEADS", "VERB_STANDALONE",
+    "NO_DATE_TITLE", "OBSERVED_FIELDS", "REFRESH_TITLE", "SPECS_PATTERN", "VERB_LEADS",
+    "VERB_STANDALONE",
     "activityRows", "changeRows", "declaredRows", "detailTitle", "findingRows", "isCloseKey",
-    "notesText", "observedRows", "present", "relativeTime", "shown", "sourceLine", "text",
-    "verbParts", "watchText"
+    "notesText", "observedRows", "present", "relativeTime", "shown", "sourceLine", "specsShort",
+    "text", "verbParts", "watchText"
   ])
 })
 
@@ -312,4 +313,27 @@ test("test_activity_rows_carry_the_source_only_for_the_expand", () => {
     "source: aws ec2 describe-instances --instance-ids i-080a")
   assert.deepEqual(dialogModel.activityRows({}, "2026-12-04T12:00:00Z"), [])
   assert.deepEqual(dialogModel.activityRows(null, "2026-12-04T12:00:00Z"), [])
+})
+
+test("test_specs_shorten_by_unit_conversion_only", () => {
+  // OPS-52 / R45.9: one pattern, one conversion, no rounding into a different machine size.
+  assert.equal(dialogModel.specsShort("2 vCPU / 7802 MiB"), "2 vCPU \u00b7 7.6 GiB")
+  assert.equal(dialogModel.specsShort("4 vCPU / 16384 MiB"), "4 vCPU \u00b7 16 GiB")
+  assert.equal(dialogModel.specsShort("1 vCPU / 1024 MiB"), "1 vCPU \u00b7 1 GiB")
+  // anything the pattern does not match is returned exactly as sent
+  assert.equal(dialogModel.specsShort("2 vCPU / 7.6 GB"), "2 vCPU / 7.6 GB")
+  assert.equal(dialogModel.specsShort("shared vCPU, 2 threads"), "shared vCPU, 2 threads")
+  assert.equal(dialogModel.specsShort(""), "")
+  assert.equal(dialogModel.specsShort(null), "")
+  // 7802 MiB is 7.6 GiB: the page must never print the rounded 8 that a provider would
+  assert.ok(!dialogModel.specsShort("2 vCPU / 7802 MiB").includes(" 8 "))
+
+  // and the Observed row is the one place it applies
+  const rows = dialogModel.observedRows({ observed: { specs: "2 vCPU / 7802 MiB", size: "t4g.large" } })
+  const specs = rows.find((row) => row.key === "specs")
+  const size = rows.find((row) => row.key === "size")
+  assert.equal(specs.value, "2 vCPU \u00b7 7.6 GiB")
+  assert.equal(size.value, "t4g.large", "size stays verbatim")
+  const empty = dialogModel.observedRows({ observed: { specs: "" } }).find((row) => row.key === "specs")
+  assert.equal(empty.value, dialogModel.DASH)
 })
