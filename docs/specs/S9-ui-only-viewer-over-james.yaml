@@ -1,0 +1,38 @@
+id: S9
+title: "UI-only viewer over james: the v1.0.0 contract"
+summary: "One subprocess seam to `james <verb> --json`, a strict schema-1 gate, typed errors and GET-only routes that return james envelopes without recomputing any machine fact."
+state: approved
+requirements: [R42, R43, R44, R45, R46, R47, R48]
+needs: []
+paths: ["james_client.py", "dashboard/", "desktop/plugin.js", "plugin.yaml"]
+blocked: false
+body: |
+  ## Contract
+
+  Pointer document. The contract is the OPS-37 architecture note
+  (`~/.hermes/handoffs/hermes-ops/OPS-37-architecture.md`), ruled against the v1.0.0 PRD
+  (DOC1 §2/§4/§5). Requirement statements R42-R48 are the contract; this spec adds no
+  criterion of its own.
+
+  Three facts constrained the design and still hold:
+
+  - james v1.2.0 carries no `region` or `account` on a card, so copy commands assemble those
+    values from named fields rather than reading them from an answer.
+  - `destroy`, `ssh` and `tunnel` have no `--json` envelope, so their command text is built from
+    `show --json` fields and never from a james answer that does not exist.
+  - a missing store makes `list`/`status` exit 2 with no JSON at all, while `check` answers
+    `ok:false`; the error contract handles both shapes.
+
+  ## Implementation
+
+  `james_client.py` (the one subprocess seam), `dashboard/plugin_api.py` (seven GET routes over
+  that seam), `desktop/plugin.js` (the page), `plugin.yaml` + `dashboard/manifest.json` (the
+  manifest, version 1.0.0). No store, no write verb, no billed action, no cost model, no agent
+  surface.
+
+  ## Verification
+
+  `tests/test_james_client.py` (the seam and its typed errors), `tests/test_dashboard_james.py`
+  (the seven routes), `tests/test_readonly_gates.py` (G1-G8 and their negative mutants),
+  `tests/test_desktop_assets.py` and `tests/ui/*.mjs` (the page and its command text). R45.1 and
+  R47.3 stay `not_run`: they claim "the whole suite is green", which no quoted line can assert.

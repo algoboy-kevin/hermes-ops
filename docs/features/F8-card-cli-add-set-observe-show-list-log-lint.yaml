@@ -1,0 +1,19 @@
+id: F8
+title: "Card CLI: add, set, observe, show, list, log, lint"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S1, S1, S1, S3, S4, S4, S4, S4, S4]
+requirements: [R2, R13, R17, R18, R20]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  The hermes ops verbs the agent uses to create and update cards: set for declared fields, observe for facts with a how-text, a change log, compact and JSON output, loud stubs for the cloud verbs.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

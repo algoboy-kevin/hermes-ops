@@ -1,0 +1,31 @@
+id: R20
+title: "Compact and JSON output with named refusals"
+statement: "The system shall print list, show and log as compact text by default and as one JSON object with --json, and shall print every refusal as one line naming the rule, the field and the verb to use, in both modes."
+rationale: "An agent reads the output; one stable shape and an actionable refusal save a round trip."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F8]
+needs: []
+blocked: false
+criteria:
+  - id: R20.1
+    text: "Given two cards, when list --json runs, then one JSON object with cards, fleet_dollars_per_day, unpriced and cards_total parses."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R20.2
+    text: "Given a refused set in --json mode, when it runs, then the object has ok false, exit 1 and an error naming the owning verb."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); added in the 2026-11-27 re-scope | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R20.1` was `passed` citing: "assert data["fleet_dollars_per_day"] == 1.28" -- tests/test_cli.py:401
+  - `R20.2` was `passed` citing: "assert refused["ok"] is False and refused["exit"] == 1" -- tests/test_criteria_gaps.py:143

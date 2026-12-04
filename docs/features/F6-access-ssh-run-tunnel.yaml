@@ -1,0 +1,19 @@
+id: F6
+title: "Access: ssh, run, tunnel"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S3, S3, S3]
+requirements: [R14, R32, R33]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  ssh, run and tunnel resolve the address from a fresh observation and the declared key pointer; every run is logged and a card can forbid it; connection failures are diagnosed with the fix command printed, not run.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

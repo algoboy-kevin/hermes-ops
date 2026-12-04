@@ -1,0 +1,14 @@
+id: F14
+title: "UI-only viewer over james"
+layer: "core"
+state: in_progress
+needs: []
+optional_needs: []
+specs: []
+requirements: [R42, R43, R44, R45, R46, R47, R48]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  A Hermes desktop page that renders `james --json` and owns no machine facts, store, write verbs, billed actions or agent surface.

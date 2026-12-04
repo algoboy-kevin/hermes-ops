@@ -7,16 +7,17 @@ a `james --json` verb; the page has no agent tools, no hooks and no CLI verbs, a
 writes.
 
 Built the same way as [hermes-product](https://github.com/algoboy-kevin/hermes-product):
-one repo per plugin, product knowledge in the `hermes product` store, delivery on a Hermes
-kanban board.
+one repo per plugin, product knowledge in the repo's own [`david`](https://github.com/algoboy-kevin/go-david)
+workspace, delivery on a Hermes kanban board.
 
 ## Where things live
 
 | What | Where |
 |---|---|
-| Requirements, features, specs, release notes | `hermes product list --project hermes-ops` (the store, not this repo) |
+| Requirements, features, specs, documents | `david status` / `david list` / `david show <REF>` over `docs/` (item files in this repo, `.david/`) |
 | Delivery | kanban board `hermes-ops` (`hermes kanban --board hermes-ops list`) |
-| Pointer file | [`docs/PRODUCT.md`](docs/PRODUCT.md) |
+| Pointer file | [`docs/PRODUCT.md`](docs/PRODUCT.md) (`DOC6`) |
+| Closed release record | tag `v0.1.0`; notes `docs/supporting/DOC2`-`DOC4` |
 
 ## Dev loop
 

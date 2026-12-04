@@ -1,0 +1,37 @@
+id: R21
+title: "Versioned SQLite store"
+statement: "The system shall keep the cards in one SQLite file under $HERMES_HOME/ops with PRAGMA user_version and ordered migrations from the first release, shall copy the file to <db>.bak-v<n> before a migration, and shall refuse to open a file newer than the code without changing its bytes."
+rationale: "The agent writes live state into it; a schema change must never lose or silently corrupt that data."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R21.1
+    text: "Given a fresh home, when the store opens, then user_version equals the latest version and the four tables exist."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R21.2
+    text: "Given a fixture store at an older version with cards, when it opens, then it is migrated, a .bak-v file exists and the card count is unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R21.3
+    text: "Given a store whose user_version is newer than the code, when it opens, then it is refused and the file's bytes are unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); added in the 2026-11-27 re-scope | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R21.1` was `passed` citing: "assert {"card", "incarnation", "mount", "change_log"} <= _table_names(con)" -- tests/test_store.py:153
+  - `R21.2` was `passed` citing: "backup = path.with_name("ops.db.bak-v1")" -- tests/test_store.py:96
+  - `R21.3` was `passed` citing: "assert hashlib.sha256(path.read_bytes()).hexdigest() == before" -- tests/test_store.py:142

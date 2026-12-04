@@ -1,0 +1,76 @@
+id: S3
+title: "Cloud verbs, guards and the check probe (v0.2.0)"
+summary: "sync with proposal ids, adopt, check and liveness, ssh/run/tunnel, start and stop with plan ids, schema v2."
+state: superseded
+superseded_by: S9
+requirements: [R6, R8, R9, R11, R14, R15, R16, R17, R28, R29, R30, R31, R32, R33]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S3 Cloud verbs, guards and the check probe (v0.2.0)
+
+  Rewritten 2026-11-28 by the v0.2.0 intake (OPS-19) from the owner's rulings: plan id in the CLI only (the page stays read-only), deploy and fetch go to v0.3.0, `run` allowed on any card with every command logged and a per-card flag that forbids it, `sync` scans all enabled regions, and the agent-usability items are in (S6). Billing data and notifications are out. The v0.1.0 CLI is S4; this document adds verbs to it and changes none of its rules (the declared/observed split, exit codes 0 ok / 1 refused / 2 not implemented, no project/board/id arguments, `--json` on every working verb, refusals that name the next command).
+
+  ## 1. Verbs
+
+  | Verb | Class | Behaviour |
+  |---|---|---|
+  | `sync [--account A] [--region R] [--max-age 5m]` | read, proposal | reads the clouds, prints a proposal with a **proposal id**; writes nothing |
+  | `sync --apply ID` | write (observed fields only) | applies exactly the proposal ID; refuses if the cloud has changed since (prints a fresh proposal) or the proposal expired |
+  | `adopt PROVIDER_ID NAME` | write | creates a card from an untracked instance seen by the last sync; declared fields still to fill |
+  | `check NAME` | read over ssh | the probe of section 4; writes observed fields and mounts, actor `check` |
+  | `ssh NAME`, `run NAME -- CMD`, `tunnel NAME -L SPEC` | access | section 5 |
+  | `start NAME`, `stop NAME` | lifecycle, billed | section 6: dry run prints a plan id, `--yes --plan ID` acts |
+  | `list`, `show` | read | gain: last sync age, drift flag, untracked count in the fleet line |
+  | `destroy`, `create`, `deploy`, `fetch` | not in v0.2.0 | loud stub, exit 2 |
+
+  ## 2. Providers and calls
+
+  - AWS through the `aws` CLI with `--profile` and `--region` on EVERY call. Profiles `kevin` (account 681500711632) and `default` (account 779636727508). `sync` scans every region the profile may use (a failed `DescribeRegions` falls back to the known region list and says which opt-in regions stay unverified). An instance lives in exactly one region, so a wrong-region NotFound is never "gone".
+  - DigitalOcean through `doctl` with an explicit context; instances matched by numeric id, never by fuzzy name.
+  - A denied or failed call is reported by name as UNKNOWN (for example DescribeVolumes) and never read as absence. No card moves to `destroyed` because a call failed.
+  - Every provider sits behind one small interface (`list_instances(account, region)`, `describe(id)`, `start(id)`, `stop(id)`), so tests drive a stub and the real providers only shell out. Nothing in the test suite touches a cloud.
+  - Credentials are the owner's own profiles and contexts; the plugin never reads, copies or prints them.
+
+  ## 3. Sync, proposals and drift
+
+  1. **Proposal**: a list of changes `{card or provider id, field, old, new, kind}`, kinds `observe` (a field differs), `new-incarnation` (provider id changed), `drift` (state or size differs from a card recorded running/stopped), `untracked` (cloud instance with no card), `unknown` (a call that was denied or failed). Its id is the first 10 hex characters of the sha256 of the canonical JSON of the changes; the proposal is stored in table `proposal` with a 15 minute expiry.
+  2. `sync --apply ID` re-reads the same scope; if the new changes hash to a different id it writes nothing, prints the new proposal and exits 1. When they match it writes observed fields only (actor `sync`, how-text `sync <account>/<region> <proposal id>`), in one transaction under the write lock. Declared fields are never touched (R7).
+  3. **Drift** = observed cloud state or size differs from the card, or a card recorded running no longer exists in its region (reported as UNKNOWN until the region scan succeeds). It is shown both values, never auto-resolved.
+  4. `last_sync` is stored per account and region in table `sync_run` (time, proposal id, calls made, calls denied). `sync --max-age 5m` prints "fresh (3m ago), nothing to do" and exits 0 without a cloud call when the last successful sync of the scope is younger.
+  5. Cost: nothing changes; billing data stays out of scope.
+
+  ## 4. Untracked, adopt and the check probe
+
+  - **Untracked**: a running or stopped cloud instance whose provider id matches no incarnation. Listed with provider, account, region, size, state and the $/day estimate from catalog rates; destroyed or terminated ones are not listed as running. The list of the last sync is stored in table `untracked` so the page and `list` can show a count without a cloud call.
+  - **adopt PROVIDER_ID NAME**: only for an id in `untracked`; creates the card in state `drafted`, writes the observed fields the sync saw and opens the incarnation, then prints the declared fields still missing (`purpose`, `key_pointer`, rates). It never starts, stops or tags the instance.
+  - **check NAME** (only for a running card): ONE ssh session running a FIXED whitelist, no other command: `nproc`, `free -m`, `df -BG /` (and each declared mount point), `uptime`, `docker ps --format` with the image label `org.opencontainers.image.revision`, `systemctl list-units --no-legend` filtered to declared unit names, and each declared mount's version flag. It never reads a config or env file by path and never prints the environment.
+  - **Liveness** (R31): two new declared fields, `watch_process` (a `pgrep -f` pattern) and `watch_path` (a directory). check records `process_alive` (true/false/unknown), `newest_file_age_s` under `watch_path` (mtime against the host clock) and the free space of that path. A card without them reports liveness `unknown`, never `ok`. A log tail is never evidence of life; only the process table and file mtimes are.
+  - Parsed values are stored (cpu, ram, disk, uptime, mounts with build tags, liveness); raw output is not.
+
+  ## 5. Access verbs
+
+  - `ssh`, `run` and `tunnel` resolve the connection from a fresh observation: if the last cloud read of the card is older than five minutes they re-read the incarnation first (EC2 addresses change on every start). They use the declared key pointer, login user and route (a tailnet name is preferred over a public address) and seed the host key when the incarnation is new. A card that is not `running` is refused with its state named.
+  - `ssh NAME` and `tunnel NAME -L SPEC` hand the terminal over; with `--print` they only print the exact command (this is also what the page copies).
+  - `run NAME -- CMD` runs any command on any card. Every run writes a change_log row `kind=run`, actor, time and the command text (a command line is stored, so a secret must never be typed into one). A declared field `allow_run` (default `yes`) set to `no` makes `run` refuse that card naming the field.
+  - **Diagnosis** (R33): when ssh cannot connect, the verb reads the instance state and the security group's port 22 sources, compares them with the operator's current egress address, and prints the exact `aws ec2 authorize-security-group-ingress ...` command that would fix it. It never runs it (changing a security group is an owner action in v0.2.0).
+
+  ## 6. Start and stop with plan ids
+
+  1. Without `--yes` the verb is a dry run: it re-reads the live state, prints provider, account, region, provider id, name, current state, the billing effect (EC2 `stop` keeps EBS billing, a powered-off droplet still bills) and, for a card with mounts, every mount, then stores a plan in table `proposal` (kind `start` or `stop`, 15 minute expiry) and prints its **plan id**. It changes nothing.
+  2. `--yes --plan ID` acts only if the plan exists, is unexpired, belongs to this verb and card, and a fresh live read still matches the plan. Anything else refuses with the reason and the command to get a new plan. `--yes` alone is refused.
+  3. A card whose registry state contradicts the live state is refused as drift, saying so.
+  4. `stop` of a card with more than one mount lists each mount and, when `check` last saw services or containers running, lists those too (a stop pauses everything on the box).
+  5. After `start` the verb waits for `running`, re-reads, prints and stores the NEW public address and records the transition; after `stop` it reads back `stopped`. EC2 uses stop-instances and start-instances; DigitalOcean shuts down gracefully, then reports power-off as still billing.
+  6. The plan id is the agent's receipt; the owner's approval is his word in chat, relayed by the agent. The page does not approve (it stays read-only, R25).
+
+  ## 7. Schema v2 (migration with backup, S1 is amended at build time)
+
+  New card fields: `watch_process`, `watch_path`, `allow_run`. New tables: `proposal(id, kind, body, created_at, expires_at, applied_at)`, `sync_run(account, region, at, proposal_id, calls, denied)`, `untracked(provider_id, provider, account, region, size, state, dollars_per_day, seen_at)`, `drift(card, field, cloud_value, card_value, seen_at)` (the open drift of the last sync, replaced by each successful sync of its scope; the page and the hint read it without a cloud call). The v0.1.0 store migrates in place; the `.bak-v1` backup is written first; a v1 build refuses the v2 file (the existing newer-database guard).
+
+  ## 8. Open decisions
+
+  - Whether `--apply` for the security-group fix may exist later (v0.2.0: print only).
+  - The ssh connect and call timeouts (proposed: 10 s connect, 60 s per cloud call, one retry).
+  - Whether DigitalOcean `power-off` after a failed `shutdown` needs its own flag (proposed: refuse, say so).

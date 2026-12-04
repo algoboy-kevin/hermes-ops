@@ -1,0 +1,19 @@
+id: F11
+title: "Agent surface: read-only tools, hint, skill, output contract"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S6, S6, S6, S6]
+requirements: [R34, R35, R36, R37]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  Read-only agent tools, the session hint with problem counts, the updated using-ops skill and the JSON and try-line contract for every v0.2.0 verb. Boundary: tools never write; writes stay CLI verbs.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

@@ -1,0 +1,31 @@
+id: R30
+title: "Sync results are stored for the page and the hint"
+statement: "When a sync is applied, the system shall store the untracked instances and the open drift of its scope, replacing the previous ones, so that list, the page and the session hint can report them without a provider call."
+rationale: "Owner 2026-11-28 intake: sync results are stored for the page and the hint."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F2]
+needs: []
+blocked: false
+criteria:
+  - id: R30.1
+    text: "Given a sync with one untracked instance and one drifted card, when it is applied, then the untracked and drift tables hold exactly those and list reports the counts without a provider call."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R30.2
+    text: "Given a later sync of the same scope that finds nothing, when it is applied, then the untracked and drift rows of that scope are gone."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R30.1` was `passed` citing: "assert "sync: oldest 0s ago, drift 1, untracked 1" in listed" -- tests/test_cli_sync.py:167
+  - `R30.2` was `passed` citing: "assert store.list_untracked(con) == [] and store.list_drift(con) == []" -- tests/test_cli_sync.py:495

@@ -1,0 +1,37 @@
+id: R2
+title: "Declared and observed fields have one owning verb"
+statement: "When set receives an observed field, or observe receives a declared field, the system shall refuse the write with exit 1, name the owning verb, change nothing and log nothing, and observe shall require a how-text."
+rationale: "D1 cloud-authoritative: observed facts must never be hand-typed, or the registry drifts from the cloud."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F8]
+needs: []
+blocked: false
+criteria:
+  - id: R2.1
+    text: "Given a card, when set is run on state, address, size_slug, cpu_count, ram_mb, storage_gb, disk_used_gb or an observed mount, then it exits 1 naming observe, the value is unchanged and no log row is written."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R2.2
+    text: "Given a card, when observe is run on purpose, key_pointer or a rate, then it exits 1 naming set and nothing changes."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R2.3
+    text: "Given a card, when observe is run without --how, then it exits 1 and nothing changes."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R2.1` was `passed` citing: "assert "observe" in err and err.startswith("refused: "), (pair, err)" -- tests/test_criteria_gaps.py:46
+  - `R2.2` was `passed` citing: "assert err.startswith("refused: ") and "hermes ops set gap-box" in err, (pair, err)" -- tests/test_criteria_gaps.py:154
+  - `R2.3` was `passed` citing: "assert "--how" in err and err.startswith("refused: ")" -- tests/test_cli.py:211

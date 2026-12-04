@@ -1,0 +1,36 @@
+id: R42
+title: "The viewer reads every machine fact through one james subprocess seam"
+statement: "When the desktop page backend needs machine data, the system shall obtain it only by running an allowlisted `james <verb> --json` command whose stdout is a schema-1 envelope, and shall map a missing binary, non-zero exit, malformed JSON, newer schema or timeout to a typed error without echoing stderr."
+rationale: "One seam is the only place a write or billed argv could be constructed; hermes-product uses the same shape over david."
+priority: must
+phase: "v1.0.0"
+state: done
+state_reason: "Delivered in OPS-38; PR #2 merged into wave/1-viewer e9efd08"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R42.1
+    text: "list/show/status/check/sync/doctor/version are the only verbs; `--json` is always appended and write/billed verbs or --apply/--yes/--plan are rejected"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_allowlist_is_exactly_the_seven_read_only_verbs():\" -- tests/test_james_client.py:102"
+  - id: R42.2
+    text: "missing james, non-zero/ok:false, exit 2 without JSON, bad JSON, schema>1 and timeout each map to the named typed error"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_missing_binary_is_typed(tmp_path, monkeypatch):\" -- tests/test_james_client.py:207"
+  - id: R42.3
+    text: "credential-shaped stderr is never surfaced in an HTTP response or exception"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_credential_shaped_stderr_never_reaches_the_error(fake):\" -- tests/test_james_client.py:333"
+  - id: R42.4
+    text: "no sqlite3, open( or ~/.james access in james_client.py or plugin_api.py"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_client_source_has_no_store_access_or_third_party_import():\" -- tests/test_james_client.py:357"
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03).

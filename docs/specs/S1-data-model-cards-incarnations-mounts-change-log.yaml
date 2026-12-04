@@ -1,0 +1,78 @@
+id: S1
+title: "Data model: cards, incarnations, mounts, change log"
+summary: "SQLite tables, field classes (declared vs observed), the single-owner write rule, state machine, change log and store rules for v0.1.0."
+state: superseded
+superseded_by: S9
+requirements: [R1, R2, R3, R4, R5, R7, R12, R13, R18, R21, R25]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S1 Data model: cards, incarnations, mounts, change log
+
+  Contract the store and every verb are built against (v0.1.0). One plugin, one user, one store: no project, board or numeric id anywhere. A **card** is the record of one machine the owner cares about, addressed by its **name** (lowercase, hyphenated, 3-40 characters, unique among all cards ever created). The agent is the writer: every fact enters through `hermes ops` (see S4), none comes from a cloud call in v0.1.0.
+
+  ## 1. Tables (SQLite, one file under `$HERMES_HOME/ops/`)
+
+  ### card
+
+  | Column | Type | Class | Written by |
+  |---|---|---|---|
+  | name | text, primary key | key | add |
+  | type | text: `ec2` or `droplet` | declared | add, set |
+  | account | text (aws profile name or doctl context; never a credential) | declared | add, set |
+  | region | text | declared | add, set |
+  | purpose | text | declared | add, set |
+  | notes | text (markdown, free; runbook-style facts the agent keeps) | declared | add, set |
+  | keep | text: `keep` or `throwaway`, default `keep` | declared | add, set |
+  | key_pointer | text (file path or provider key name; never contents) | declared | add, set |
+  | login_user, ssh_port (default 22), route | text, int, text (hostname, tailnet name or `public`) | declared | add, set |
+  | running_rate, stopped_rate | real, dollars per day, null = unknown | declared | add, set |
+  | rate_source | text: `api`, `catalog` or `manual` | declared | add, set |
+  | state | text: `drafted` (default), `running`, `stopped`, `destroyed` | observed | observe |
+  | address | text (current public address or name) | observed | observe |
+  | size_slug, cpu_count, ram_mb, storage_gb, disk_used_gb, launched_at | text, int, int, int, int, text | observed | observe |
+  | last_observed_at, last_observed_how | text (UTC), text | observed stamp | observe |
+  | created_at, updated_at | text (UTC) | system | add, every write |
+
+  ### incarnation
+
+  `(card, n, provider_id, started_at, ended_at, last_address)`, primary key `(card, n)`. Exactly one open row (`ended_at` null) while the card is not `destroyed`. A recreated machine under the same name is a new row; earlier rows stay readable (ruled D3).
+
+  ### mount
+
+  `(card, product, build_tag, source, seen_at)`, primary key `(card, product, source)`. `product` is a free slug (for example `gms`, `go-mm-driver`), `source` is `observed` or `declared`. A card has 0..n products (ruled D2). Two rows for one product with different tags (one observed, one declared) mean **mismatch**.
+
+  ### change_log
+
+  `(id, at, card, field, old, new, kind, actor, note)`. `kind` is `add`, `set` or `observe`. One row per changed field, written in the SAME transaction as the change, append-only, never updated or deleted. `note` carries the `--how` text of an observe or the `--note` of a set.
+
+  ### meta
+
+  `PRAGMA user_version` is the schema version; no other meta table.
+
+  ## 2. Write rule
+
+  Each field has exactly one owning verb. `set` writes declared fields, `observe` writes observed fields and mounts of source observed (and stamps `last_observed_at` and `last_observed_how`), `add` writes declared fields once. A write to a field through the wrong verb is refused (exit 1, nothing written, nothing logged) and the message names the owning verb. A declared mount (a product the owner says should be there) is written with `set --mount product=tag`.
+
+  ## 3. State machine
+
+  `drafted -> running`, `drafted -> destroyed`, `running <-> stopped`, `running -> destroyed`, `stopped -> destroyed`. Any other move, and any value outside the four states (provider words such as `terminated`, `active`, `off`), is refused naming the legal moves. `destroyed` is terminal for an incarnation: observing a NEW provider id on a `destroyed` or live card closes the open incarnation and opens a new one, and the state moves to the observed one (`drafted` is only the initial state). A `destroyed` card keeps its row, its mounts and its log.
+
+  ## 4. Time, units, actor
+
+  All timestamps are UTC ISO-8601 with a `Z`. Storage and RAM are whole GB and MB. Rates are dollars per day as decimals. `actor` is `--actor`, else the environment variable `HERMES_OPS_ACTOR`, else `agent`.
+
+  ## 5. Store rules
+
+  - Migrations: an ordered list from the first release, never an edit of an applied one; the runner copies the file to `<db>.bak-v<old>` and applies each migration with its version bump in one transaction; foreign keys on.
+  - A db whose `user_version` is newer than the code is refused and its bytes are not touched (read the version BEFORE any pragma that rewrites the header).
+  - Secrets never enter the file: `key_pointer` is a path or name, `account` is a profile name, probe or verb output is not stored raw.
+  - Not in v0.1.0 (kept for v0.2.0): provider state mapping, `last_seen_cloud`, sync and drift, the ssh probe, a text export. Nothing in this schema blocks adding them as new columns by migration.
+
+  ## Open decisions
+
+  - Stale threshold: 24 h default, per call via `--stale-hours`; per-card override deferred.
+  - Whether a change of `size_slug` or `region` should itself open a new incarnation (proposed: no, only a new provider id does).
+  - No delete verb: a card created by mistake is moved to `destroyed` with a note. Say if a `rm` verb with a log row is wanted.
+  - Whether `add` should accept an initial observed state in the same call (proposed: no; add, then observe).

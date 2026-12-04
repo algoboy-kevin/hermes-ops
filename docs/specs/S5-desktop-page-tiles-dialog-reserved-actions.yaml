@@ -1,0 +1,99 @@
+id: S5
+title: "Desktop page: tiles, dialog, reserved actions"
+summary: "Layout, tile and dialog anatomy, the reserved disabled controls, behaviour, read-only API payloads, chrome rules and the evidence plan."
+state: superseded
+superseded_by: S9
+requirements: [R22, R23, R24, R25, R26, R27]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S5 Desktop page: card tiles, card modal, reserved v0.2.0 actions
+
+  Contract for the Ops desktop page (v0.1.0). It is the same kind of page as the `hermes product` page: tiles in a grid, a centred dialog per entry, read-only. Data comes from the S1 store through a read-only API; the agent is still the only writer (S4). Reference implementation (read-only, copy the method, not the code): `/Users/kevin/Documents/Github/hermes-product/desktop/plugin.js` (header band, tab strip with tallies, status chips, tile, `DocModal`) and its `dashboard/plugin_api.py`. Reference picture: the owner's screenshot of the hermes product Docs view, attached to OPS-2.
+
+  ## 1. Page layout
+
+  ```
+  [ server  Ops  v0.1.0 ]                                                                                  header band
+  [ Cards 7 ]                                                         refresh   [ + New instance ]       tab strip row
+  [ You don't run the cards - the agent does ...  fleet $2.84/day (estimate) | 1 unpriced | 2 stale  Got it ]   notes banner
+  [ All 7 | Drafted 1 | Running 3 | Stopped 2 | Destroyed 1 ]   [funnel]                                  status chips
+  [ tile ][ tile ][ tile ] ...                                                                             grid
+  ```
+
+  - One store, so there is no project switcher. The header band (the app's own header row, which is small and clips text) carries only the title and the plugin version chip (`v` + the plugin version, read from the plugin, right after the title): the one version badge of the page. There is no reserved Sync all there and no v0.2.0 badge on the page; the fleet summary no longer lives in the header either.
+  - The tab-strip row carries the `Cards` tab on the left and, at its right end, the Refresh icon button and the blue `New instance` button (default Button variant with a plus icon, like the New project button of the product page and the New task button of the kanban board). Refresh sits immediately left of `New instance`.
+  - Notes banner, under that row: a quiet box in the style of the kanban board's "You don't run the cards" note. It says the agent runs the cards (it creates and updates them with `hermes ops`, skill using-ops) and this page only shows what it recorded, explains the four states in one line each, and holds the fleet cost line (`fleet $X/day (estimate)`, then `N unpriced` and `N stale` only when above zero). A `Got it` link hides it for the open session only (plugin state, no localStorage: guard A65), so it returns the next time the app opens.
+  - `New instance` does not create anything. It opens a small dialog (see 3b) with the command template and Copy.
+  - The tab strip is a bare strip like the product page: no track, label on the page background, the active label brighter with a 2px underline under the LABEL only, the count quiet and un-underlined, omitted at zero. It holds one tab, `Cards`, so later views slot in.
+  - Status chips are the boxed segmented control: `All` plus one per state in lifecycle order (drafted, running, stopped, destroyed), each with its count; a zero-count state chip stays visible and muted. The funnel icon opens a small menu: Type (ec2, droplet), Stale only, Mismatch only, Throwaway only; an active filter puts a dot on the icon.
+  - Grid: `repeat(auto-fill, minmax(230px, 1fr))`. Under `All`, tiles sort by attention: running, stopped, drafted, destroyed, then name. A state chip shows only that state. Destroyed tiles are dimmed.
+  - Empty state (no store file, or no card): the sentence "No cards yet. The agent creates them with `hermes ops add <name> --type ec2|droplet --account <profile> --region <region>` (skill: using-ops)." and no tiles.
+
+  ## 2. Tile anatomy (copy of the product Docs tile)
+
+  Left accent border coloured by state (running green, stopped amber, drafted grey, destroyed muted red). Top to bottom:
+
+  1. Mono line `account/region`, then a state chip (dot + label) and a type chip (`ec2`, `droplet`); top right a pin icon when `keep` = keep, a clock icon when throwaway.
+  2. Title: the card name, bold.
+  3. Purpose, muted, one line with ellipsis.
+  4. Chips: `$1.20/day` (`?` when unknown; the tooltip names the rate source and says estimate); up to two mounts `gms@82ddc55` plus `+n`; `observed 3h ago` muted, or `STALE 30h` / `never` in amber; a red `MISMATCH` chip when a product's observed and declared tags differ.
+
+  The whole tile is one button: click or Enter opens the dialog.
+
+  ## 3. Card dialog (the kanban-card / product DocModal shape)
+
+  Centred dialog, mounted as a SIBLING of the scrolling content, fixed backdrop `rgba(0,0,0,0.45)`, `width min(1180px, 92vw)`, `height min(780px, 88vh)`, rounded, elevated background. Header band: mono card name, the type, close button on the right. Escape, the close button and a backdrop click close it. Body is two columns:
+
+  **Left (scrolls, padding 22px 30px 36px), top to bottom**
+  1. Title: the card name (h2) with its state chip, then the purpose line.
+  2. **Notes**: the card's markdown notes rendered with the chat markdown component, full width, no max-width wrapper. Empty: "No notes yet. The agent adds them with `hermes ops set <name> --notes ...`."
+  3. **Mounts**: one row per product: product, build tag, source (observed or declared), seen time, and the MISMATCH flag showing both tags. Empty: "No product recorded on this card."
+  4. **Activity**: the card's change log, newest first, latest 50: time (relative, UTC in the tooltip), kind chip (add, set, observe), actor, `field: old -> new`, and the note or how-text muted beneath. When more exist: "Showing the latest 50 of N. Read the rest with: `hermes ops log <name> --limit N`." Empty: "No activity yet."
+
+  **Right (fixed 18rem, bordered rail, one label per row, label column 104px, `-` for empty)**
+  State (chip) · Type · Account · Region · Size · CPU · RAM · Storage (provisioned) · Disk used · Address · Route · Login (`user:port`) · Key pointer (path; a note `file missing` when lint would flag it) · Keep · Rates (running / stopped, source) · $/day now · Last observed (age) · How observed (the text) · Incarnations (count, current provider id, started) · Created · Updated · **Edit with** (the `hermes ops set <name> ...` command with a Copy button).
+
+  Below the facts, a section **Actions** headed "Planned for v0.2.0. These do nothing yet." with six disabled controls in a two-column grid: Sync, Check, SSH, Tunnel, Start, Stop.
+
+  ## 3b. New instance dialog (owner, 2026-11-27 review of the installed page)
+
+  A small centred dialog over the same fixed backdrop, mounted as a sibling like the card dialog; Escape, a close button and a backdrop click close it. Title `New instance`. One sentence: "The page does not create cards. Ask the agent, or run this in a terminal:". Then the command template in a mono box with a Copy button: `hermes ops add <name> --type ec2|droplet --account <profile> --region <region> [--purpose "<text>"]`, and a muted line pointing at the skill (`using-ops`) and at `hermes ops observe` for what the cloud shows. It makes no request. Copy is the page's second and last clipboard write, through the one shared copy function (a test pins that `navigator.clipboard` appears once, inside it).
+
+  ## 4. Reserved (disabled) controls
+
+  The reserved set is exactly the six dialog controls `Sync`, `Check`, `SSH`, `Tunnel`, `Start`, `Stop` (the page itself has none: its one sync control is the Refresh icon left of New instance, whose tooltip says syncing with the cloud arrives in v0.2.0; in v0.2.0 that same icon becomes Sync all). Each is a `button` with `type="button"`, the `disabled` attribute, `aria-disabled="true"`, a small `v0.2.0` badge, a muted dashed style, `cursor: not-allowed`, the tooltip "Available in v0.2.0", and NO click handler, no request, no navigation, no clipboard write. They are defined once as a constant table in `core` (label, icon, the v0.2.0 requirement it will serve: Sync R6, Check R11, SSH and Tunnel R14, Start and Stop R15), so enabling one later is a one-line change tied to its requirement. `destroy` and `create` are NOT reserved (they are not scheduled).
+
+  ## 5. Behaviour
+
+  - Load: `GET /cards` once on open; the tiles, the chip counts and the notes banner's fleet line all read that one response. Refetch on window focus when the data is older than 30 seconds, and on the Refresh button. No timers.
+  - Opening a tile fetches `GET /cards/{name}`. While in flight the dialog shows its shell and a loader (a null detail must never be dereferenced); a failed fetch shows an error state with the hint "If this page was just updated, quit and reopen Hermes: the plugin API is read at startup."
+  - Read-only: the only requests are GETs.
+
+  ## 6. API (`dashboard/plugin_api.py`, mounted at `/api/plugins/ops/`)
+
+  All routes GET. Compact JSON.
+
+  | Route | Payload |
+  |---|---|
+  | `/cards` | `{"cards": [{name, type, account, region, state, purpose, keep, dollars_per_day (number or null), rate_source, mounts: [{product, build_tag, source}], mismatch: [{product, observed, declared}], last_observed_at, observed_age_s, stale}], "summary": {cards_total, by_state, fleet_dollars_per_day, unpriced, stale, stale_hours}}` |
+  | `/cards/{name}` | `{"card": {every S1 field}, "classes": {field: declared or observed}, "mounts": [...], "incarnations": [...], "log": [latest 50], "log_total": n, "command": "hermes ops set <name> ..."}`; 404 for an unknown name |
+
+  Rules: the database is opened read-only (`mode=ro`, `query_only=1`, `immutable=1` when no `-wal` file exists), a GET never creates a file or directory, a missing store answers empty lists, a store newer than the code answers a clear 503 and its bytes are untouched. `$/day`, stale and mismatch come from the SAME functions the CLI `list` uses; the API has no second implementation.
+
+  ## 7. Chrome rules (from the plugin skill, binding)
+
+  Layout-critical styles INLINE (the app serves a precompiled stylesheet), colours from the app CSS variables, SDK names verified against the SDK before use, markdown through the chat markdown component, one self-contained `desktop/plugin.js` importing only `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`, pure logic in a delimited section exported as `core`. Route `/ops`, sidebar entry "Ops", palette command "Open Ops". The plugin is COPIED (`make sync`), never symlinked; `plugin_api.py` changes need a full app quit.
+
+  ## 8. Evidence plan
+
+  - Node tests on `core`: sort, filters, tallies, age and stale wording, mismatch detection, the reserved-controls table.
+  - A stub-render smoke that imports the REAL `plugin.js`. Fixtures are generated by calling the real API over a store seeded through the store functions, regenerated by a pytest and compared; the smoke opens the dialog for every case (running, stopped, drafted, destroyed, never observed, no rate, mismatch, no notes, no activity), includes a never-resolving detail mode and a failed-fetch mode, clicks every reserved control and asserts zero requests, and asserts the only non-GET count of a whole walk is zero.
+  - Only the real app proves: the sidebar and header projection, icon names, precompiled classes, Escape and focus. These are checked by the owner in the running app after `make sync` and an app restart; that is `staging` evidence.
+
+  ## Open decisions
+
+  - Sidebar position and icon (proposed `server`).
+  - Whether the `account/region` mono line should be replaced by the incarnation's provider id once v0.2.0 observes it.
+  - The dialog's Notes section assumes a `notes` field on the card (S1); an agent that wants a runbook there writes it with `set --notes`.

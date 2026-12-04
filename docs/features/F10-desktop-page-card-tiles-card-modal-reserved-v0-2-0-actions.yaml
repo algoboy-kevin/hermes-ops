@@ -1,0 +1,19 @@
+id: F10
+title: "Desktop page: card tiles, card modal, reserved v0.2.0 actions"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S1, S5, S5, S5, S5, S5, S5]
+requirements: [R22, R23, R24, R25, R26, R27]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  Read-only desktop page like the hermes product page: header band with the fleet summary, status chips, card tiles, a card dialog (title, notes, mounts, activity left; metadata rail right) and disabled placeholders for the v0.2.0 actions. Boundary: shows, never writes.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

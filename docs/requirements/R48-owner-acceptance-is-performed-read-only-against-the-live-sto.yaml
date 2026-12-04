@@ -1,0 +1,30 @@
+id: R48
+title: "Owner acceptance is performed read-only against the live store"
+statement: "When v1.0.0 is acceptance-tested, the owner shall answer what is running, what it costs and what changed from the page using only read-only james commands, with every PRD §4 refusal demonstrated."
+rationale: "Acceptance is a human read-only walk, not a delegated implementation test."
+priority: must
+phase: "v1.0.0"
+state: approved
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R48.1
+    text: "the live one-card store walk is recorded and no start/stop/destroy/sync is executed"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R48.2
+    text: "`?` and UNKNOWN are displayed honestly"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R48.3
+    text: "every PRD §4 refusal has a demonstrated page behavior"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03). v1.0.0 polish landed 2026-12-03 (PR #12, 70e2903); acceptance re-run pending.

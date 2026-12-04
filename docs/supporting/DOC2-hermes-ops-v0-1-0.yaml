@@ -1,0 +1,75 @@
+id: DOC2
+title: "hermes-ops v0.1.0"
+kind: "release_notes"
+summary: "Release notes for hermes-ops v0.1.0, released 2026-11-28 (tag v0.1.0): card store, cost estimate, hermes ops CLI, using-ops skill and hint, read-only desktop page."
+state: superseded
+superseded_by: DOC5
+links: []
+body: |
+  # hermes-ops v0.1.0
+
+  Released 2026-11-28 as tag `v0.1.0` (annotated tag object `91aa4e8de672d989a251e0b0509a47e1f495ff71`, commit `4e5da6e10f1cfb8c414445ffc3f9dd54c394b4f3` on `main`). Opened 2026-11-27 at project bootstrap. Scope ruled by the owner the same day, **re-scoped twice the same day**: (1) cloud sync and everything that needs a provider moved to v0.2.0; v0.1.0 is create and update of cards; (2) the desktop page design was added to v0.1.0, with the v0.2.0 actions reserved as disabled buttons. First release of a new plugin: minor increment. Branches: `main` holds released code only, all work lands on `development`; the cut merged `development` into `main` with `--no-ff`, tagged `v0.1.0` on `main` and fast-forwarded `development` to the merge. No remote: nothing was pushed.
+
+  Product job (owner words): track current instances so the owner sees what runs across EC2 and droplets (cost per day, mounted product and build tag, last checked, CPU/RAM/storage, state, type, ssh key pointer). In v0.1.0 the agent is the writer: it creates and updates cards through `hermes ops`; no cloud call is made. One plugin, one user, one store, no id per board. A record is called a **card**.
+
+  ## Features (F# + commit)
+
+  F1, F4, F8, F9 and F10 are `shipped` (merged to `main` at the tag). Cards closed per card (criteria, statuses, this list), not at the cut.
+
+  - F1 Card registry: SQLite store, migrations, incarnations, mounts, notes, key pointer (R1, R3, R4, R5, R12, R21; S1, S4)
+    - OPS-4 store and model: `0ab38b2`; OPS-11 write-lock-first writers and views: `dfd9c97`.
+  - F8 Card CLI: add, set, observe, show, list, log, lint; compact and JSON output; stubs for later verbs (R2, R13, R17, R18, R20; S1, S4)
+    - OPS-11 `51b27c7`.
+  - F4 Cost estimate: stored running and stopped rates, computed $/day, fleet total (R10; S2)
+    - OPS-7 `7bd33ff`.
+  - F9 Agent guidance: `using-ops` skill and session hint (R19; S4)
+    - OPS-12 `ee31b81`. The hint also stays silent when the store is newer than the code. That a live session shows the hint and lists `ops:using-ops` is not proven by a test; it is on the owner's checklist (OPS-16).
+  - F10 Desktop page: card tiles, card dialog (title, notes, mounts, activity left; metadata rail right), notes banner, New instance dialog, read-only API, disabled placeholders for Sync, Check, SSH, Tunnel, Start, Stop in the card dialog (R22-R27; S5)
+    - OPS-13 read-only API `e9a80a2`; OPS-14 page `def6106` (core) and `964ab3b` (components); OPS-15 card dialog `dba7e5d`; OPS-17 (owner's review of the installed page: fleet cost moved from the clipped header into a notes banner, version chip after the title, Refresh and a blue New instance button at the right of the Cards row, New instance dialog with the add command and Copy, R27) `442146a`; then the owner's screenshot fixes `b52b216`: one sync icon (the header Sync all was dropped, the Refresh icon is the page's sync) and one version badge, no literal backticks, no duplicated empty-state title. The core section was re-pinned for exactly those two hunks.
+
+  ## Fixes (card key + commit)
+
+  (none)
+
+  ## In scope not yet landed
+
+  None. Everything ruled into v0.1.0 is on `main` at the tag.
+
+  ## Moved to v0.2.0 (owner, 2026-11-27)
+
+  Cloud sync for AWS (profiles kevin and default) and DigitalOcean with drift (F2, R6-R8); untracked-instance detection (F3, R9); check probe over ssh (F5, R11); access verbs ssh, run, tunnel (F6, R14); start and stop with guards (F7, R15-R16); S3 holds their contract. The disabled buttons that reserve their place in the card dialog are part of v0.1.0 (R24); the page header has none (the Refresh icon becomes Sync all in v0.2.0). Their wording still carries the first draft and is rewritten when v0.2.0 is opened.
+
+  ## Parked, no feature yet
+
+  Destroy and create verbs, destroy-by date, history of lifetime cost, agent read tools beyond the CLI, idle-cost alerts and notifications, Cost Explorer reconcile, rsync pull and security-group ensure-access, a text export of the store, a global Activity tab and creating or editing cards from the page.
+
+  ## Rulings taken by the PM on the owner's word (2026-11-27: "do the rest with your default")
+
+  - A mistaken card goes to `destroyed` with a note; there is no delete verb.
+  - `add` creates a card in `drafted`; the first `observe` that reports a state moves it.
+  - The default actor is `agent`, or `owner` when run from a terminal.
+  - The stale threshold is 24 hours (`--stale-hours` overrides it on `list`).
+  - Catalog prices are not looked up in v0.1.0: rates are stored on the card (source tag manual or catalog, written by the agent).
+  - No GitHub remote (OPS-3): the repository stays local; the cut skips the push.
+  - The pin icon stays on every tile (`keep` defaults to keep). The session hint is covered by a unit test only; a live-session check was not done.
+
+  ## Known issues at cut
+
+  None open. Checked: the board holds no bug card labelled `affects: v0.1.0`. Not verified (named so a later reader knows): the session hint in a live session (unit test only) and a card last observed more than 24 hours ago on the page (the STALE-hours form is covered by tests, not by the owner's walk).
+
+  ## Verification at the cut (2026-11-28, tag `v0.1.0`)
+
+  - `make test` (3.12): 137 passed. 3.9 suite: 113 passed, 5 skipped (fastapi and httpx are missing there). `make test-ui`: 18 core and 13 dialog node tests, 713 render checks. `plugin doctor` and `validate` OK. All read as exit codes, unpiped, on `main` after the merge.
+  - Installed build after `make sync`: `hermes plugins list` shows `ops` enabled at 0.1.0; `hermes ops list` runs and does not create `~/.hermes/ops`.
+  - Store: `lint` 0 errors (3 warnings, see Notes); `verify --rev v0.1.0`: 56 passed criteria, 38 ok, 0 drift, 0 fail, 18 free text (the owner's UI acceptance, evidence level `staging`); the 18 criteria still `not_run` all belong to v0.2.0 (A10-A17, A21-A23, A27-A33).
+  - Owner acceptance in the running app: 2026-11-27, five groups, all accepted (OPS-16).
+
+  ## Notes
+
+  - Origin of every R#/F#/S# above: owner rulings 2026-11-27 (OPS-2, the re-scope, the UI round). Records were written by the PM from those rulings; wording is the PM's. Requirement and spec statuses were approved by the PM on that basis, not individually ruled by the owner.
+  - Acceptance: the store, CLI and output criteria are logic and are passed per card from committed tests with quoted lines (38 passed at OPS-15, verified at HEAD: 0 drift). The UI criteria are NOT passed from the render harness: they are the owner's checklist (OPS-16) and their evidence level is `staging`. The skill text and session hint are judged by reading them.
+  - A46 said "five tables"; the store has four (card, incarnation, mount, change_log), so the text was corrected.
+  - The page is read-only; the page and `plugin_api.py` need `make sync` and a full app quit before the owner can see them.
+  - Lint warnings accepted at the cut: S5 `R22 statement changed after approval` (the store cannot re-approve an approved spec), OPS-1 `cites no R#/F#/S#` (a release card, on purpose) and OPS-17 `completed without a review step` (closed from running; `close_card.py` now requests the review itself).
+  - Cut shape as run (it was owner-gated): bump `plugin.yaml` 0.0.0 -> 0.1.0 and the dashboard version in its own commit on `development`, gates green (`make test`, `make test-ui`), merge `development` into `main` with `--no-ff`, annotated tag `v0.1.0` on `main`, back-merge into `development`, push if a remote exists (OPS-3), `make sync`, one CLI open, re-run lint + `verify --rev v0.1.0` on the installed build, move features to `shipped`, rename and freeze this DOC with the tag sha, baseline export.
+  - Owner-visible steps (number, tag name, push, `make sync`) are announced before they run.

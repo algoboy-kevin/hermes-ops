@@ -1,0 +1,36 @@
+id: R44
+title: "The retired agent and store surface is removed and the plugin reports v1.0.0"
+statement: "When the v1.0.0 plugin is built, the system shall ship no agent tools, no bundled using-ops skill, no session hint and no plugin-owned machine store, and shall report version 1.0.0 in plugin.yaml, dashboard/manifest.json and desktop/plugin.js."
+rationale: "The old dual-user product is retired; the owner is the only user and james is the agent surface."
+priority: must
+phase: "v1.0.0"
+state: done
+state_reason: "Completed in OPS-39/OPS-41; A118-A121 all passed after the page cleanup"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R44.1
+    text: "provides_tools and provides_hooks are empty; agent_tools.py and skills/using-ops are absent"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_g7_the_plugin_has_no_agent_surface() -> None:\" -- tests/test_readonly_gates.py:685"
+  - id: R44.2
+    text: "repo-wide grep for ops_list/ops_show/ops_lint/ops_sync_proposal/session hint/hermes ops returns none in shipped files"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_no_agent_surface_strings_in_the_page_or_its_fixtures() -> None:\" -- tests/test_desktop_assets.py:315"
+  - id: R44.3
+    text: "version 1.0.0 in plugin.yaml, dashboard/manifest.json and desktop/plugin.js with a parity test"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_version_parity() -> None:\" -- tests/test_desktop_assets.py:146"
+  - id: R44.4
+    text: "README no longer says scaffold or advertises agent writes"
+    state: passed
+    evidence_level: unit
+    evidence: "\"A read-only Hermes desktop page over [`james`](https://github.com/algoboy-kevin/go-james). The\" -- README.md:3"
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03).

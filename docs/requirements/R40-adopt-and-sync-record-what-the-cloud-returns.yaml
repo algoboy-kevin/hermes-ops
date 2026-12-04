@@ -1,0 +1,37 @@
+id: R40
+title: "Adopt and sync record what the cloud returns"
+statement: "When sync or adopt reads an instance, the system shall record the facts the cloud already returns (address, launch time as the incarnation start, CPU count, size, and the key name and Purpose/Name tags as proposals) without the agent typing them."
+rationale: "Owner 2026-11-29 acceptance of the first real adopt: address, CPU, launch time and description were empty."
+priority: should
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F3]
+needs: []
+blocked: false
+criteria:
+  - id: R40.1
+    text: "Given describe output with address, launch time, CPU options, key name and a Purpose tag, when adopt runs on that instance, then address, launched_at, cpu_count and the incarnation start are the cloud's values, and purpose and key_pointer are written as declared facts proposed from the tags with a log note."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R40.2
+    text: "Given an instance with no Purpose or Name tag, no key name, and a provider that denies DescribeVolumes and DescribeInstanceTypes, when adopt runs, then it proposes nothing for the empty tags and never fails because of a missing right."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R40.3
+    text: "Given a DigitalOcean droplet, when adopt runs, then address, cpu_count, ram_mb, storage_gb and launched_at are recorded from the droplet."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R40.1` was `passed` citing: "assert (incs[0]["provider_id"], incs[0]["started_at"], incs[0]["ended_at"]) == (" -- tests/test_adopt_live_facts.py:152
+  - `R40.2` was `passed` citing: "assert err == ("note: live read skipped (denied by the stub): address, launch time"" -- tests/test_adopt_live_facts.py:244
+  - `R40.3` was `passed` citing: "assert _incarnations(db)[0]["started_at"] == LAUNCHED" -- tests/test_adopt_live_facts.py:288

@@ -1,0 +1,25 @@
+id: R4
+title: "Incarnations keep history"
+statement: "When observe records a provider id different from the open incarnation's, the system shall close that incarnation, open a new one (provider id, started time), keep every earlier incarnation readable in show and keep the card's declared fields."
+rationale: "D3: one box record with many incarnations, history kept; a reallocated IP must never be mistaken for the original host."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R4.1
+    text: "Given a card with one closed incarnation, when a new provider id is observed for the same name, then show lists both incarnations and exactly one is open."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R4.1` was `passed` citing: "assert sum("(open)" in row for row in rows) == 1 and "(open)" in rows[1]" -- tests/test_criteria_gaps.py:85

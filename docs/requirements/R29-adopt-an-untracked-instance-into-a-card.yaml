@@ -1,0 +1,31 @@
+id: R29
+title: "Adopt an untracked instance into a card"
+statement: "When adopt is invoked with a provider id from the last sync's untracked list and a new card name, the system shall create the card in state drafted with the observed fields and one open incarnation and print the declared fields still missing, and shall refuse any other provider id without creating anything."
+rationale: "Owner 2026-11-28 intake: adopt an untracked instance into a card."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F3]
+needs: []
+blocked: false
+criteria:
+  - id: R29.1
+    text: "Given an untracked stub instance in the last sync, when adopt PROVIDER_ID NAME runs, then a drafted card exists with the observed fields and one open incarnation and the missing declared fields are printed."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R29.2
+    text: "Given a provider id that is not in the last sync's untracked list, when adopt runs, then it exits 1 and creates nothing."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R29.1` was `passed` citing: "assert out.splitlines() == _success_lines()" -- tests/test_cli_adopt.py:80
+  - `R29.2` was `passed` citing: "assert "i-unknown" in err and "hermes ops sync" in err" -- tests/test_cli_adopt.py:169

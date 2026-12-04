@@ -1,0 +1,58 @@
+id: S4
+title: "The hermes ops CLI for the agent (v0.1.0)"
+summary: "Verbs, flags, compact and JSON output, refusals, stubs for later verbs, and the bundled skill and session hint."
+state: superseded
+superseded_by: S9
+requirements: [R2, R13, R17, R18, R19, R20]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S4 The `hermes ops` CLI for the agent (v0.1.0)
+
+  The agent keeps the cards current; this spec fixes the verbs it calls, the output it reads and the refusals it must expect. Data contract: S1. Cost: S2. Nothing in v0.1.0 calls a cloud provider or opens a connection.
+
+  ## 1. Verbs
+
+  | Verb | Writes | Behaviour |
+  |---|---|---|
+  | `add NAME --type ec2\|droplet --account A --region R [--purpose T] [--notes T] [--keep keep\|throwaway] [--key PATH_OR_NAME] [--user U] [--port N] [--route X] [--running-rate N] [--stopped-rate N] [--rate-source S]` | card, log | creates the card in state `drafted`; duplicate name refused; declared fields only |
+  | `set NAME FIELD=VALUE ... [--mount PRODUCT=TAG]... [--note T]` | card, mount (declared), log | declared fields only; an observed field is refused naming `observe` |
+  | `observe NAME FIELD=VALUE ... --how T [--mount PRODUCT=TAG]... [--incarnation PROVIDER_ID]` | card, incarnation, mount (observed), log | observed fields only; `--how` is required (what the agent ran or read to know); stamps `last_observed_at` and `last_observed_how`; a declared field is refused naming `set`; `--incarnation` with a different id closes the open incarnation and opens a new one |
+  | `show NAME [--json]` | none | every field with its class (notes included), incarnations, mounts with mismatch flags, the 10 latest log rows |
+  | `list [--state S] [--all] [--stale-hours N] [--json]` | none | one line per card (destroyed hidden unless `--all`), the fleet line |
+  | `log [NAME] [--limit N] [--json]` | none | change log, newest first |
+  | `lint` | none | findings: key pointer path missing or mode not 0600 (only for a path, never reads the file), a mismatch, a card never observed, a card running with no rates |
+
+  Every writing verb takes `--dry-run` (validate and print the change, write nothing, log nothing) and `--actor`.
+
+  ## 2. Output
+
+  `list`, one line per card, columns in this order: `name  type  state  $/day (source)  mounts  observed`:
+
+  ```
+  gms-recorder  droplet  running  $1.20/day (manual)   gms@82ddc55          observed 3h ago
+  old-ec2       ec2      stopped  $0.08/day (catalog)  -                    observed 2d ago STALE
+  fleet: $1.28/day (estimate), 2 cards, 0 unpriced
+  ```
+
+  `-` = empty, `?` = unknown rate, `never` = no observation yet (also STALE). Add `MISMATCH gms:82ddc55!=9f3a1c2` after the mounts column when a product's tags differ. `--json` prints ONE object: `{"cards": [...], "fleet_dollars_per_day": n, "unpriced": n, "cards_total": n}`; `show` and `log` likewise (`ok`, `exit`, `lines` on writes). Writes print one line per changed field (`set gms-recorder purpose: a -> b`) and `unchanged` when nothing differs (no log row then).
+
+  ## 3. Refusals (exit 1, nothing written, nothing logged)
+
+  One line naming the rule, the field, and the verb to use: `refused: 'state' is observed; use: hermes ops observe gms-recorder state=running --how "..."`. Cases: wrong-verb field, unknown field (lists the allowed ones), illegal state or transition (lists the legal moves), duplicate or malformed name, missing `--how`, unknown card, an invalid enum value, a negative rate. In `--json` mode the same refusal is `{"ok": false, "exit": 1, "error": "..."}`.
+
+  ## 4. Not implemented in v0.1.0
+
+  `sync`, `check`, `ssh`, `run`, `tunnel`, `start`, `stop`, `destroy`, `create` are registered and print `hermes ops <verb>: NOT IMPLEMENTED in v0.1.0 (planned: v0.2.0 or later)` with exit 2, so the agent learns the boundary from the CLI rather than from a missing command.
+
+  ## 5. Guidance bundled with the plugin
+
+  - Skill `using-ops` (description under 60 characters): when the agent starts, stops, deploys to, connects to or discovers a machine, it updates the card in the same turn: `set` for what the owner declared, `observe` with a truthful `--how` for what it saw (command or API read, not "I think"). A cost rate is written only from a source it can name. A mistaken card is moved to `destroyed` with a note. Never put a key, token or config content into any value or note.
+  - A one-line session hint naming the skill appears only when the store file already exists and holds at least one card that is not `destroyed`; it never creates or migrates the store and never raises.
+
+  ## Open decisions
+
+  - The exact column spacing and the age wording ("3h ago") are free; the order and the STALE/MISMATCH markers are the contract.
+  - `--actor` default `agent` (S1); whether the owner's own calls should default to `owner` when stdin is a terminal (proposed: yes, tty means owner).
+  - Whether `show` prints the whole log or the last 10 (proposed: last 10, `log NAME` for the rest).

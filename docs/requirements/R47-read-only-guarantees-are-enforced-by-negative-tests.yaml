@@ -1,0 +1,38 @@
+id: R47
+title: "Read-only guarantees are enforced by negative tests"
+statement: "When the v1.0.0 suite runs, the system shall fail if any route is non-GET, any write or billed james verb is constructed, the store is opened, a credential is surfaced, or a newer schema is accepted."
+rationale: "A read-only claim is only true if a test goes red when the boundary is broken."
+priority: must
+phase: "v1.0.0"
+state: in_progress
+state_reason: "Delivered in OPS-43; PR #7 merged 955f8d4; A130-A132 passed"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R47.1
+    text: "G1-G8 are implemented in tests/test_readonly_gates.py"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_g1_routes_are_get_only(api_module, client) -> None:\" -- tests/test_readonly_gates.py:185"
+  - id: R47.2
+    text: "each gate fails when deliberately broken (negative test)"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_g1_negative_a_post_route_trips_the_gate(api_module) -> None:\" -- tests/test_readonly_gates.py:195"
+  - id: R47.3
+    text: "full pytest and make test-ui are green and the wave PR CI passes"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03).
+  
+  ## Store run record (not line-provable)
+
+  The v1.0.0 criteria recorded their proof as delivery run records rather than a
+  quoted source line. The record is kept verbatim here so it is not lost; the
+  criterion stays `not_run` in david because no test line asserts suite-green.
+  - `R47.3`: PR #7 commit 58ca68d; merged 955f8d4; tests/test_readonly_gates.py 40 tests; 183 passed; UI 243; CI green

@@ -1,0 +1,36 @@
+id: R11
+title: "Whitelisted read-only probe"
+statement: "When check runs on a running card, the system shall run only the fixed read-only probe commands of S3 over ssh, shall record cpu count, ram, disk used and total, uptime and the mounted products with build tags, and shall never read a config file or the environment."
+rationale: "Owner: spec storage/CPU/RAM and the build tag. Recorder configs carry API credentials."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F5]
+needs: []
+blocked: false
+criteria:
+  - id: R11.1
+    text: "Given the probe command list, when it is compared with the S3 whitelist, then they are equal and none reads a file by path or prints env."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R11.2
+    text: "Given a captured probe output, when it is parsed, then cpu, ram, disk and mounts are stored and raw output is not."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R11.3
+    text: "Given a live card (owner approval), when check runs, then its cpu, ram, disk and build tags match what the owner sees on the card."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R11.1` was `passed` citing: "assert probe.FIXED_COMMANDS == (" -- tests/test_probe.py:96
+  - `R11.2` was `passed` citing: "assert needle not in dump, needle" -- tests/test_cli_check.py:507

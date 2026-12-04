@@ -1,0 +1,36 @@
+id: R46
+title: "Copy buttons provide plan-only command text and never execute"
+statement: "When the owner copies an action, the system shall copy the five command templates resolved from `show` fields, shall keep billed actions at the plan step only, shall never include `--yes` or a plan id in a copyable string, and shall never execute a command."
+rationale: "Billed actions stay in the CLI plan gate; the page may prepare the command but not approve it."
+priority: must
+phase: "v1.0.0"
+state: done
+state_reason: "Delivered in OPS-42; PR #6 merged 7a4927d; A126-A129 passed"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R46.1
+    text: "the five command templates are exact; region/account/tunnel mapping is marked not stored in the card"
+    state: passed
+    evidence_level: unit
+    evidence: "\"test(\"test_five_actions_in_order\", () => {\" -- tests/ui/commands.test.mjs:73"
+  - id: R46.2
+    text: "no copyable string contains --yes; the apply step is prose only"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_g4_negative_a_plan_id_in_the_copy_text_trips_the_gate() -> None:\" -- tests/test_readonly_gates.py:475"
+  - id: R46.3
+    text: "clipboard writes stay at one and copy is disabled when the address is empty"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:\" -- tests/test_desktop_assets.py:211"
+  - id: R46.4
+    text: "commandModel node tests pass"
+    state: passed
+    evidence_level: unit
+    evidence: "\"test(\"test_start_builds_the_exact_plan_step_from_the_owner_input\", () => {\" -- tests/ui/commands.test.mjs:97"
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03). v1.0.0 polish 2026-12-03: action input sub-modal, no placeholders, shell-quoted scope/access inputs (OPS-46; PR #11).

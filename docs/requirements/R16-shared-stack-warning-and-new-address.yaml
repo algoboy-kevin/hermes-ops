@@ -1,0 +1,48 @@
+id: R16
+title: "Shared-stack warning and new address"
+statement: "When stop is invoked on a card with more than one mount or with services the last check saw running, the system shall list every mount and service before the plan id is issued, and after start the system shall wait for running, print the new public address and record the transition."
+rationale: "A stop pauses everything on a box that also runs a shared stack; the address changes on every EC2 start."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F7]
+needs: []
+blocked: false
+criteria:
+  - id: R16.1
+    text: "Given a card with two mounts, when stop is invoked, then the output lists both mounts before asking for --yes."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R16.2
+    text: "Given a stub start, when start --yes --plan ID completes, then the new address is printed and stored."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R16.3
+    text: "Given a throwaway real instance (owner approval, billed), when stop and then start are run with their plan ids, then the recorded state and the new address match what the provider shows."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R16.4
+    text: "Given a card whose last check saw services running, when stop is invoked without --yes, then the output lists each service after the mounts and before the apply line and the plan body carries the same list."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R16.5
+    text: "Given the real providers behind a fake runner, when stop and start are run with their plan ids, then the runner receives exactly one stop or start call with the profile and region, the state is read back, and the new address is stored."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R16.1` was `passed` citing: "assert mounts == ["mount  gms  82ddc55  observed", "mount  quant  v3-1  declared"]" -- tests/test_cli_lifecycle.py:156
+  - `R16.2` was `passed` citing: "assert (card["state"], card["address"]) == ("running", "10.0.0.9")" -- tests/test_cli_lifecycle.py:180
+  - `R16.4` was `passed` citing: "container:gms-recorder", "container:rec-hub", "unit:gms.service"]" -- tests/test_cli_lifecycle.py:643
+  - `R16.5` was `passed` citing: "assert (card["state"], card["address"]) == ("running", "203.0.113.77")" -- tests/test_cloud_lifecycle.py:589

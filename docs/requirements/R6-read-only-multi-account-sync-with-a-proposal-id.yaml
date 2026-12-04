@@ -1,0 +1,36 @@
+id: R6
+title: "Read-only multi-account sync with a proposal id"
+statement: "When sync runs, the system shall read instances from AWS profile kevin, AWS profile default (every enabled region, explicit profile and region on every call) and DigitalOcean, shall print a proposal with a proposal id that lists every observed change, drift, untracked instance and UNKNOWN call, and shall write nothing."
+rationale: "D1 and D6: cloud-authoritative, AWS (both profiles) and DigitalOcean; an instance lives in exactly one region."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F2]
+needs: []
+blocked: false
+criteria:
+  - id: R6.1
+    text: "Given a registry and a stub provider, when sync runs without --apply, then no registry row changes and the proposal lists each change."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R6.2
+    text: "Given each provider call, when its arguments are inspected, then the profile or context and the region are present on every call."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R6.3
+    text: "Given a live run against the owner's accounts, when sync runs, then it lists every running instance (owner approval in the real accounts)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R6.1` was `passed` citing: "assert after["cards"] == before["cards"]" -- tests/test_cli_sync.py:121
+  - `R6.2` was `passed` citing: "assert runner.argv == [REGIONS_ARGV_AWS, LIST_ARGV_AWS]" -- tests/test_cloud.py:108

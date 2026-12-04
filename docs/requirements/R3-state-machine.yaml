@@ -1,0 +1,31 @@
+id: R3
+title: "State machine"
+statement: "The system shall move a card's state only along drafted to running or destroyed, running to stopped or destroyed, stopped to running or destroyed, and shall refuse any other value or move naming the legal moves."
+rationale: "Owner states: drafted, running, stopped, destroyed."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R3.1
+    text: "Given a destroyed card, when observe state=running is run without a new --incarnation, then it is refused; with a new provider id the open incarnation is closed and a new one opened."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R3.2
+    text: "Given an observe with a provider word such as terminated, active or off, when it runs, then it is refused naming the four legal states and the card is unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R3.1` was `passed` citing: "assert rows[0]["ended_at"] is not None and rows[1]["ended_at"] is None" -- tests/test_criteria_gaps.py:174
+  - `R3.2` was `passed` citing: "for legal in ("drafted", "running", "stopped", "destroyed"):" -- tests/test_criteria_gaps.py:68

@@ -1,0 +1,80 @@
+id: DOC3
+title: "hermes-ops v0.2.0 (UNRELEASED)"
+kind: "release_notes"
+summary: "Release notes for hermes-ops v0.2.0 (UNRELEASED): cloud sync, untracked detection, check probe, access verbs, start and stop. Intake open: the v0.2.0 records are first-draft wording until OPS-19 rewrites them."
+state: superseded
+superseded_by: DOC5
+links: []
+body: |
+  # hermes-ops v0.2.0 (UNRELEASED)
+
+  Target release `phase v0.2.0`. Opened 2026-11-28, the day after v0.1.0 was cut (tag `v0.1.0`, commit `4e5da6e` on `main`). Second minor increment: it adds capability (everything that needs a provider or a connection). The number is the owner's and is confirmed at the cut. Branches as in v0.1.0: `main` = released only, `development` = this release (it starts equal to `main`), the cut merges with `--no-ff` and tags `main`.
+
+  Product job (unchanged): track the instances that run across EC2 and droplets. v0.1.0 made the agent the writer of the cards; v0.2.0 lets the plugin read the cloud and the machines themselves, so the observed fields stop depending on the agent typing them: cloud sync with drift, untracked-instance detection, the check probe, access verbs, and start and stop behind guards. The page's Refresh icon becomes the sync control (S5 section 4) and the card dialog's six disabled buttons become real.
+
+  ## Features (F# + commit)
+
+  Scope ruled by the owner on 2026-11-28 (intake OPS-19). Every card below is landed on `development` (HEAD `771a2a9`, 2026-11-29). A card that carries an owner acceptance item (live account or the running page) stays in kanban status `review` until the owner's word; cards close per card and append their line here.
+
+  - F2 Cloud sync with proposal ids: AWS profile kevin (all enabled regions; the `default` profile left the default scan set in OPS-34) and DigitalOcean cards' contexts; apply exactly the proposal read; drift; `--max-age`; stored sync results (R6, R7, R8, R28, R30; S3). Cards OPS-20 (foundation), OPS-5, OPS-34.
+    - OPS-20 foundation `b37a492`: store schema v2 (migration with `.bak-v1` backup; card fields `watch_process`, `watch_path`, `allow_run`; tables `proposal`, `sync_run`, `untracked`, `drift`), proposal and plan ids with 15-minute expiry, the provider and ssh-runner interfaces with scriptable stubs, `run` log rows, and the new verb names (`adopt`, `deploy`, `fetch`) as loud stubs. No verb behaviour yet; R28 and R30 criteria are passed by OPS-5.
+    - OPS-5 cloud sync `3909785` (+ gap tests `eac6a48`): `hermes ops sync` reads AWS (profiles kevin, default) and DigitalOcean through the read-only `aws`/`doctl` providers (`cloud.py`, one process boundary in `spawn.py`), builds a proposal id (`syncer.py`), applies exactly that proposal in one transaction (`store.apply_sync`), stores drift, untracked and sync runs, and `--max-age` skips a fresh sync. A denied call is UNKNOWN, never absence. Tested against stubs and fakes only; real `aws`/`doctl` output and R6 live listing (A12) wait for OPS-23.
+  - F3 Untracked instances and adopt (R9, R29, R40; S3, S8). Cards OPS-6, OPS-29, OPS-33.
+    - OPS-6 adopt `3909785`: `hermes ops adopt PROVIDER_ID NAME` turns a row of the last untracked list into one drafted card with its observed fields and one open incarnation, never writes the untracked table, and refuses `not_untracked`, `duplicate` and `already_adopted` (one instance, one card).
+    - OPS-29 adopt records what the cloud returns `771a2a9` (R40; S8): `hermes ops adopt` makes ONE read-only `describe` of the instance (no schema change) and records address, launch time, CPU (and memory and storage where the provider reports them, DigitalOcean) in the same observation as state and size; the incarnation now starts at the instance's own launch time, not the adoption time; the Purpose tag (else the Name tag) and the key name are written as declared `purpose` and `key_pointer` with the log note `proposed from the cloud: ...` for you to change with `set`. Cloud values win over the catalog (OPS-30), which still prices and fills what the cloud does not report. A denied, failed or empty read never fails the adopt: it prints one `note: live read skipped (...)` line on stderr and behaves as before. No DescribeVolumes or DescribeInstanceTypes call exists. `sync` is unchanged (it already observed address, CPU and launch time of known cards). Tested against stubs and a sanitised real `describe-instances` output; the live re-read is A108 (OPS-23).
+  - F5 Check probe and liveness (R11, R31; S3). Card OPS-8.
+    - OPS-8 check `86749d5`: `hermes ops check NAME` runs one ssh session with a fixed read-only whitelist (nproc, free, df, uptime, date, docker ps, systemctl, plus pgrep/find/df for a declared watch process and path, and `P --version` per mounted product), parses cpu, ram, disk, uptime, build tags, services and a liveness verdict from the process table (a file age is stored, never judged), writes observed fields with actor `check` and never stores raw output. Store schema v3 (six observed columns, `.bak-v2` backup). Stub ssh only; the real ssh runner goes through `spawn.py`. A live host is OPS-23 (A23).
+  - F6 Access: ssh, run, tunnel; run logged and forbiddable; connection diagnosis (R14, R32, R33; S3). Card OPS-9.
+    - OPS-9 access `4fe59f0`: `hermes ops ssh|run|tunnel NAME` resolve the connection (route over address), refuse a card that is not running, refresh a stale address through the provider (best effort), and either print the exact command (`--print`), hand the terminal over, or run one command and return its exit code. `run` logs the command and actor before it connects; `allow_run=no` refuses it before any connection; host keys are trusted on first use and a changed key refuses and prints `ssh-keygen -R`. Stubs only. The connection diagnosis (R33, A85) is OPS-26.
+    - OPS-26 connection diagnosis `d2d0833`: when `run`, `ssh` or `tunnel` cannot connect, the failure gains the instance state, the port 22 sources of its security group, your current address (looked up with `curl` through `spawn.py`, only after a failure) and a verdict; an AWS card whose address is not allowed gets the exact `authorize-security-group-ingress` command, printed and never run; DigitalOcean gets a firewall hint only. New read-only provider call `ingress_sources` (stub; the real one is OPS-24). Stubs only.
+  - F7 Start and stop with plan ids (R15, R16; S3). Card OPS-10.
+    - OPS-10 guarded start/stop `c1a706d`: `hermes ops start|stop NAME` is a dry run that re-reads the live state (describe only), prints target, billing effect and every mount, and stores a 15-minute plan id; `--yes --plan ID` acts only on an unexpired, unused plan of the same verb and card whose fresh read still matches, refuses drift, and `start` records the new address. Stubs only: the real aws/doctl describe/start/stop is OPS-24, the services listing waits for OPS-8, the live run is OPS-23 (A99).
+    - OPS-28 the page `f7b4ea8`: the Ops page shows `last sync 3h ago | N untracked | N drifted` under the fleet line (amber when the last sync is older than 24 h, `never synced: hermes ops sync` on a fresh store), a DRIFT chip and a `dead` mark on tiles, a `Drift only` filter, an `Untracked (N)` list below the tiles with a Copy button per row (`hermes ops adopt ID <name>`: you choose the name), and the six dialog buttons (Sync, Check, SSH, Tunnel, Start, Stop) are now copy-command buttons: one command to the clipboard, nothing else; a verb the card's state forbids is disabled with the reason as its tooltip. The page stays GET-only, no timers, no storage; the Refresh tooltip no longer promises cloud syncing. Core section re-pinned (tile drift/dead, `driftOnly` filter). Not proven: a real desktop rendering and the real clipboard (your acceptance, A96 and A98).
+    - OPS-22 page API `d7474ba` (half A of the page; the page itself is OPS-28): `GET /cards` gains `summary.sync` (last sync, age, stale past 24 h, per-account runs; null before the first sync), `summary.untracked`, `summary.drifted`, the `untracked` list and per tile `drift`, `liveness` (alive, dead, unknown) and `checked_at`; `GET /cards/{name}` gains the liveness block, the drift rows, the six copy-paste `commands` (null when the card's state forbids the verb) and `unavailable` (the reason per null command). Stored tables only: four extra statements per list request, no cloud call, no new route, still read-only. Fixtures regenerated from the real API. Not proven: a real server over HTTP.
+    - OPS-27 output contract `19d7ec2`: every refusal now ends in one `try: hermes ops ...` clause (chosen by rule from `TRY_BY_RULE`; the ssh family and a changed host key print the ssh command instead, never run), in text and in the `--json` error. One audit test pins the success key sets of every v0.2.0 verb and covers every refusal rule in text and json; the stub verbs accept `--json`. Message text only: no behaviour, exit code or rule changed. The read verbs `show`, `list`, `lint`, `log` carry no `ok` key (unchanged).
+    - OPS-21 agent surface `4861b01`: four read-only tools `ops_list`, `ops_show`, `ops_lint`, `ops_sync_proposal` return the CLI's own `--json` bytes (inputs validated; `--apply` is never built; no tool can write a card, start, stop or run). The session hint adds `Check first: N stale, N drift, N untracked, N unpriced.` (unchanged when all zero; within 560 characters; always ends `Skill: ops:using-ops.`). The bundled skill holds the eight v0.2.0 rules and a Tools section. The test suite now bombs subprocess for the package copy of `spawn.py` too. Not proven: a real Hermes session loading the tools.
+    - OPS-24 real providers `f74b2a3`: the real AWS and DigitalOcean providers implement `describe`, `start`, `stop` and (AWS) `ingress_sources` behind the guarded verbs. Ids are validated before any command is built; a start or stop is exactly one call (no retry); a droplet stop is the graceful shutdown action only. A "not found" is a result, not a failure. Fake runner only in tests: no cloud has been called. A99 (a throwaway real instance) is the owner's, OPS-23.
+    - OPS-25 services in the stop plan `61b96b1`: the dry run of `stop` lists the services and containers the last `check` saw (after the mounts, before the apply line) and stores them in the plan body; `start` and a never-checked card print nothing extra. R16 services clause done (A100); A99 stays the owner's live run.
+  - F11 Agent surface: read-only tools, hint with problem counts, skill update, output contract (R34, R35, R36, R37; S6). Card OPS-21.
+  - F12 Page v0.2.0: sync age, drift, untracked list, copy-command dialog actions (R38, R39; S7, amends S5). Card OPS-22.
+  - F13 Spec catalog: size name to CPU, memory and price; draft cards from a spec (R41; S8). Cards OPS-30, OPS-32.
+    - OPS-30 spec catalog `b711508`: `catalog.py` (stdlib, offline: a seed `catalog/specs.json` with the t4g sizes and NO price, plus the owner's `~/.hermes/ops/catalog.json`; the user file wins per spec and per price region). `hermes ops catalog list|show|set-price|refresh`: `set-price` writes one priced entry with source and date, `refresh --provider digitalocean --account A --spec SLUG` reads `doctl compute size list` once and writes every requested slug or none; AWS prices are entered with `set-price` (no price API call in v0.2.0). `add NAME --spec SPEC` creates a drafted card with type, size, CPU, memory and the rates, and `adopt` fills CPU, memory and rate from the catalog (`rate_source` `catalog`, catalog date in the log; an owner-set rate is never overwritten; a missing price leaves the rate empty; a corrupt catalog never breaks adopt). Stubs only: no cloud call. The owner's re-read of the real cards is A108 (OPS-23).
+    - OPS-32 catalog apply `f9cea99`: `hermes ops catalog apply NAME [--dry-run]` fills only the EMPTY CPU, memory, storage and rate fields of an existing card from the catalog entry of its size (observed fields with how `catalog:SPEC@DATE`, declared rates with the catalog suffix in the log), never overwrites, refuses a destroyed card or an unknown spec, and a second run says `nothing to fill`.
+
+  Order: OPS-20, then OPS-5, then OPS-6 and OPS-10, OPS-8 then OPS-9, then OPS-21, OPS-22, then (added 2026-11-29) OPS-29, OPS-30, OPS-32, OPS-33, OPS-34, the owner's live acceptance OPS-23 and the cut OPS-18.
+
+  ## Fixes (card key + commit)
+
+  - OPS-34 `fa6774b`: a default `sync` scans the AWS profile `kevin` only (`cloud.AWS_PROFILES`), and `list` and the page count only the sync runs of accounts a default sync would scan now, so a one-off run of another account (the DigitalOcean `default` rows from 04:47) no longer holds `sync: oldest Nh ago` hostage. Stored rows are never deleted. A card or untracked row of another account still works; only the default scan set changed.
+  - OPS-33 `f9cea99`: an instance that already has a card (any incarnation) no longer shows in the untracked list after `adopt` (`hermes ops list`, the session hint and the page); `adopt` itself still reads the full list.
+
+  ## In scope not yet landed
+
+  Nothing is unbuilt. Left for the owner: the live acceptance OPS-23 (A12, A23, A29, A96, A98, A99 and A108: real AWS and DigitalOcean accounts, the running page, one billed throwaway instance) and the cut OPS-18. Open owner ruling: OPS-31 (`catalog refresh --provider aws` through the Pricing API, kept in triage): v0.2.0 or v0.3.0? Until then AWS prices are entered with `catalog set-price`.
+
+  ## Carried over from v0.1.0 (owner to decide at intake)
+
+  - The session hint was only unit-tested; confirm it in a live session (it needs no code unless it fails). v0.2.0 extends it (R35).
+  - The page shows a pin on every tile because `keep` defaults to keep (accepted as is for v0.1.0).
+  - A card last observed more than 24 hours ago has only been checked by tests, not by the owner's walk (the demo data could not age).
+  - S3 is still `draft` while R17 (the loud stubs that point at it) is done; approving S3 belongs to this intake. S5 carries a lint warning that R22 changed after approval; the store cannot clear it.
+  - The product store export for v0.1.0 was skipped because the baseline repo holds foreign dirty gmd/gms files.
+  - No GitHub remote exists (OPS-3 closed as local only); every cut so far skips the push.
+
+  ## Parked for v0.3.0 (rough idea, not ruled)
+
+  Components under a card: config files, env files and secrets (references and names only), and access keys. Written up in DOC4 (2026-11-28). The rest of the component list from the intake (services and deployments detail, data and backups, network, scheduled work) stays parked. v0.2.0 is finished first.
+
+  ## Dropped by the owner (2026-11-28)
+
+  Billing data (Cost Explorer) and notifications are not needed now. Deploy and fetch move to v0.3.0 with the components (DOC4).
+
+  ## Known issues at cut
+
+  (filled at the cut from bug cards labelled `affects: v0.2.0`)
+
+  ## Notes
+
+  - Everything here needs credentials or a network path: AWS profiles `kevin` and `default`, a DigitalOcean context, and ssh keys that live outside the store (the store only points at them). Live checks against the owner's real accounts are owner-gated, evidence level `staging`; every other criterion is proven against stubs.
+  - Per-card close gate applies (`product-management/scripts/close_card.py`): criteria passed from committed tests per card, statuses walked per card, this list appended per card.
+  - Cut shape (owner-gated): bump `plugin.yaml`, the dashboard manifest and the page `VERSION` in their own commit on `development` (the core checksum pin in `tests/test_desktop_assets.py` is re-pinned in the same commit), gates, merge to `main` with `--no-ff`, annotated tag on `main`, fast-forward `development`, `make sync`, lint and `verify --rev <tag>` on the installed build, features to `shipped`, freeze this DOC.

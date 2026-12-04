@@ -1,0 +1,25 @@
+id: R33
+title: "ssh failures are diagnosed, not repaired"
+statement: "When ssh, run or tunnel cannot connect, the system shall report the instance state and the security group's port 22 sources against the operator's current address and print the exact command that would add the address, and shall execute no cloud write."
+rationale: "Owner 2026-11-28 intake: ssh failures are diagnosed, not repaired."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F6]
+needs: []
+blocked: false
+criteria:
+  - id: R33.1
+    text: "Given a stub ssh failure and a security group whose port 22 source differs from the operator address, when ssh is invoked, then the output names the instance state and prints the authorize-security-group-ingress command, and no cloud write is made."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R33.1` was `passed` citing: "assert lines[1:] == NOT_ALLOWED" -- tests/test_cli_diagnose.py:185

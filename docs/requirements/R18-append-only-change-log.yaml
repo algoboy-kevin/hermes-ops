@@ -1,0 +1,37 @@
+id: R18
+title: "Append-only change log"
+statement: "When add, set or observe changes a card, the system shall append one change_log row per changed field with card, field, old value, new value, kind, actor, time and note, in the same transaction as the change, and log shall list them newest first."
+rationale: "The agent writes every fact; the owner must be able to see who changed what and why."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F8]
+needs: []
+blocked: false
+criteria:
+  - id: R18.1
+    text: "Given a card whose purpose is changed from a to b by set with a note, when log runs, then one row shows old a, new b, kind set and the note."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R18.2
+    text: "Given a refused write, when log runs, then no row exists for it and the card is unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R18.3
+    text: "Given one observe that changes state and address, when log runs, then two rows share the same time and how-text."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); added in the 2026-11-27 re-scope | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R18.1` was `passed` citing: "assert (rows[0]["old"], rows[0]["new"], rows[0]["note"]) == ("a", "b", "tidy")" -- tests/test_criteria_gaps.py:121
+  - `R18.2` was `passed` citing: "assert _counts(path) == (before_cards, before_log)" -- tests/test_cli.py:196
+  - `R18.3` was `passed` citing: "assert rows["state"]["note"] == rows["address"]["note"] == "aws ec2 describe-instances"" -- tests/test_criteria_gaps.py:134

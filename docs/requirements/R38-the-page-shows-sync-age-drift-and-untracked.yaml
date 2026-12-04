@@ -1,0 +1,37 @@
+id: R38
+title: "The page shows sync age, drift and untracked"
+statement: "When the Ops page opens, the system shall show the last sync age, the drifted and untracked counts, a DRIFT chip on drifted tiles, a liveness mark on dead or unreachable tiles and a list of untracked instances with their adopt commands, read from stored sync results through GET requests only."
+rationale: "Owner 2026-11-28 intake: the page shows sync age, drift and untracked."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F12]
+needs: []
+blocked: false
+criteria:
+  - id: R38.1
+    text: "Given a store with sync, drift and untracked rows, when GET /cards is read, then the sync summary, the untracked list and the per-card drift and liveness are present and no provider call was made."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R38.2
+    text: "Given that payload, when the page renders, then the banner shows the last sync age and the untracked and drifted counts, drifted tiles show a DRIFT chip and the untracked list shows an adopt command per row."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R38.3
+    text: "Given the running app after make sync and a restart with a synced demo store, when the owner opens Ops, then the sync age, drift and untracked list are readable and match hermes ops list (owner approval in the running app)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R38.1` was `passed` citing: "assert summary["untracked"] == 2" -- tests/test_plugin_api.py:585
+  - `R38.2` was `passed` citing: "check(byId("chip-drift").length === 1, "A95: exactly one DRIFT chip" -- tests/ui/esm-render.mjs:1518
+  - `R38.3` was `passed` citing: owner acceptance 2026-11-29 (card OPS-23): Ops page in the running desktop showed sync age, DRIFT and untracked list matching hermes ops list; run on the installed f9cea99 (desktop/plugin.js identical to 771a2a9; plugin_api.py differs by OPS-34 scan set)

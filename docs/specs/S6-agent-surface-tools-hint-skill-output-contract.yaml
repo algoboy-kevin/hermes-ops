@@ -1,0 +1,57 @@
+id: S6
+title: "Agent surface: tools, hint, skill, output contract"
+summary: "The read-only tools, the session hint, the using-ops rules and the JSON and try-line contract of every v0.2.0 verb."
+state: superseded
+superseded_by: S9
+requirements: [R34, R35, R36, R37]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S6 Agent surface (v0.2.0): tools, hint, skill and the output contract
+
+  Written 2026-11-28 by the v0.2.0 intake (OPS-19), from the nine agent-usability gaps and the owner's answer "yes, all of them in v0.2.0". It describes how the plugin is used by an LLM, the way S5 describes how it is used by the owner. The CLI itself is S4 (v0.1.0) and S3 (v0.2.0 verbs).
+
+  ## 1. Read-only agent tools (R34)
+
+  Registered by the plugin so the agent reads the fleet without a shell (no approval prompt, no quoting): `ops_list`, `ops_show`, `ops_lint`, `ops_sync_proposal`.
+
+  | Tool | Arguments | Returns |
+  |---|---|---|
+  | `ops_list` | `state?`, `all?`, `stale_hours?` | the `list --json` object |
+  | `ops_show` | `name` | the `show --json` object |
+  | `ops_lint` | none | the `lint --json` object |
+  | `ops_sync_proposal` | `account?`, `region?`, `max_age?` | the `sync --json` proposal (reads the cloud, writes only the proposal row it returns an id for) |
+
+  Rules: every tool is read-only toward the cards (no tool writes a card, applies a proposal, starts, stops or runs anything); a tool returns the same JSON as the CLI and the same refusal text; a missing store answers an empty result and creates no file. Writes (`add`, `set`, `observe`, `adopt`, `sync --apply`, `start`, `stop`, `run`) stay CLI verbs, so each carries its guard and its log row.
+
+  ## 2. Session hint (R35)
+
+  When the store has live cards the hint names `ops:using-ops`, the live count and, from the last sync and the card ages, the problem counts: `stale`, `drift`, `untracked`, `unpriced`, omitted when zero and capped at the existing character budget. With no store file it is empty and creates nothing; a store newer than the code yields the empty hint (existing rule). The hint reads the store read-only and never calls a cloud.
+
+  ## 3. The using-ops skill (R36)
+
+  The skill (`skills/using-ops/SKILL.md`, description under 60 characters) gains the v0.2.0 rules, each one a short imperative with its why:
+
+  1. Read before you write: `ops_list` or `list` first; never ask the owner for an address, key path or build tag the store knows.
+  2. Never type an observed field that `sync` or `check` can read; use `observe --how` only for facts neither can reach.
+  3. Read the sync proposal, then apply that proposal id; if the apply refuses because the cloud changed, read the new proposal.
+  4. A billed action is a two-step: dry run, show the plan to the owner and wait for his word, then `--yes --plan ID`.
+  5. Use `--max-age` before syncing; a fresh sync is not repeated.
+  6. Never put a secret in a `run` command line or a note: commands are logged and notes are shown on the page.
+  7. An UNKNOWN is not "gone". Say which call was denied.
+  8. After acting, record what changed with `observe --how`, and report what was NOT verified.
+
+  ## 4. Output contract for every verb added in v0.2.0 (R37)
+
+  Ruled and built in OPS-27 (`tests/test_output_contract.py` pins every shape below).
+
+  - Exit 0 ok, 1 refused with nothing written, 2 not implemented (the stubs `create`, `deploy`, `destroy`, `fetch` accept `--json` and answer `{ok:false, exit:2, error}`). `ssh`, `run` and `tunnel` return the ssh or remote exit code once a connection was made.
+  - A refusal is `refused: MESSAGE` on stderr (one line; the ssh family may add the OPS-26 diagnosis lines) and always contains one `try:` clause naming the next command (`try: hermes ops ...`; the ssh family and `host_key` print the ssh command instead, never run). `--json`: one object `{ok:false, exit:1, error, rule}` on stdout, stderr empty, `error` carrying the same `try:` clause; extra keys are allowed (`sync --apply` of a changed cloud adds `proposal`, which is also printed on stdout in text mode). The clause is chosen by `rule` from `cli.TRY_BY_RULE`.
+  - Success payloads (exact key sets): `sync` {ok,exit,fresh,proposal}; `sync --apply` {ok,exit,applied,written}; `adopt` {ok,exit,dry_run,card,created,observed,missing}; `check` {ok,exit,dry_run,card,changes,probe}; `start`/`stop` dry run {ok,exit,dry_run,plan}; `stop --yes --plan ID` {ok,exit,dry_run,card,verb,state,address,plan}; `run` {ok,exit,card,command,rc,stdout,stderr}; `ssh --print` and `tunnel --print` {ok,exit,card,verb,argv}.
+  - The read verbs have no `ok`: `show` {card,classes,incarnations,log,log_total,command}; `list` {cards,summary,fleet_dollars_per_day,unpriced,cards_total} (+ `sync` once a sync ran); `lint` {findings}; `log` {log,log_total}.
+  - Provider and ssh errors are named (`call`, `profile`, `region`) so the agent can tell UNKNOWN from absent.
+
+  ## 5. Evidence plan
+
+  Tool schemas and results are checked against the CLI JSON by a pytest (same function, no second implementation); the hint and skill by reading the registered text and the budget; the contract by running each verb against the stub providers and asserting exit code, JSON keys and the `try:` line.

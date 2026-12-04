@@ -1,0 +1,31 @@
+id: R5
+title: "ssh key pointer, never key material"
+statement: "The system shall store the ssh key only as a pointer (file path or provider key name) with login user, port and route, shall never read or store key contents, and lint shall flag a pointer path that is missing or whose mode is not 0600."
+rationale: "Owner: pointer to ssh key. Secrets never enter the store or a report."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R5.1
+    text: "Given a key path that does not exist, when lint runs, then it reports the card and the path as a finding."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R5.2
+    text: "Given the database file, when it is searched for a known key-file content fixture, then nothing matches (only the path is present)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R5.1` was `passed` citing: "assert rows[0] == "gms-recorder: key_pointer: key file missing: %s" % missing" -- tests/test_cli.py:482
+  - `R5.2` was `passed` citing: "assert b"KEYFIXTURE-0123456789" not in blob" -- tests/test_store.py:529

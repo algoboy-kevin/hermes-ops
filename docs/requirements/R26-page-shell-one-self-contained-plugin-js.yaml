@@ -1,0 +1,43 @@
+id: R26
+title: "Page shell: one self-contained plugin.js"
+statement: "The plugin shall register a route /ops, a sidebar entry and a palette command Open Ops from one self-contained desktop/plugin.js that imports only the plugin SDK, react and react/jsx-runtime, shall keep its dashboard version equal to plugin.yaml, and shall install the desktop and dashboard folders (never docs) with make sync."
+rationale: "A symlinked or multi-file desktop plugin is invisible to the app or breaks on load; the version must not drift."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F10]
+needs: []
+blocked: false
+criteria:
+  - id: R26.1
+    text: "Given plugin.js, when its imports are scanned, then only the three allowed specifiers appear and it contains no localStorage, fetch(, eval( or URL."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R26.2
+    text: "Given register(ctx) in the render harness, when it runs, then the route, the sidebar entry and the palette command are registered and a full walk of the page records zero non-GET requests."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R26.3
+    text: "Given dashboard/manifest.json and plugin.yaml, when their versions are compared, then they are equal."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R26.4
+    text: "Given make sync, when the installed copy is listed, then it contains desktop and dashboard and does not contain docs."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, UI design round: page like hermes product, card modal, reserved disabled v0.2.0 buttons) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R26.1` was `passed` citing: "specifiers = re.findall(r"""from\s+['"]([^'"]+)['"]""", source())" -- tests/test_desktop_assets.py:120
+  - `R26.2` was `passed` citing: Owner acceptance (reserved controls and palette) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R26.3` was `passed` citing: "assert version == yaml_version == manifest_version, (" -- tests/test_desktop_assets.py:156
+  - `R26.4` was `passed` citing: Owner acceptance (installed copy) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
