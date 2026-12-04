@@ -1,0 +1,98 @@
+---
+id: DOC7
+title: "v1.0.0 acceptance walk — the five owner jobs, verified"
+kind: "report"
+summary: "The OPS-44 walk over the installed 1.0.0 page against james v1.3.0 and the live one-card store, with the evidence behind each PRD §5 job."
+state: "current"
+links: [R48]
+body: |
+  ## How this walk was performed
+
+  The owner handed the acceptance walk to the agent (2026-12-04). It was therefore performed
+  headlessly and against the live backend, not eyeballed in the desktop window:
+
+  - installed build: `make sync` copied `development` into `~/.hermes/plugins/ops` (plugin 1.0.0);
+  - backend: `james v1.3.0` on `PATH` (`/opt/homebrew/bin/james`), store `~/.james` with exactly
+    one card, `gms-storage1-fit`;
+  - the real `desktop/plugin.js` was rendered by `tests/ui/esm-render.mjs` (the repo's no-browser
+    harness) and the real `dashboard/plugin_api.py` router answered all seven routes against the
+    live store.
+
+  Not done: no human looked at the page in the running app, and no browser was involved. The
+  evidence level recorded for R48 is `integration` for that reason.
+
+  ## Job 1 — see what is running and what it costs
+
+  `james list --json` and `james status --json` over the live store answer one card: `state:
+  stopped`, `cost_per_day: "?"`, `total: 1`, `next: stale`. The page's tile prints
+  `cost_per_day` verbatim (`core.dayCost`, no arithmetic) and the old six-panel status table is
+  gone: `test_the_computed_renderers_are_not_in_the_model`, `test_day_cost_prints_james_value_without_arithmetic`,
+  `test_count_rows_are_james_counts_in_james_order`.
+
+  ## Job 2 — inspect one machine in a two-pane dialog
+
+  The dialog model renders Declared, Observed, Watch and findings from `show --json` and the
+  change log from the card: `test_declared_rows_omit_empty_fields_in_schema_order`,
+  `test_observed_rows_always_render_and_dash_the_empty`, `test_watch_is_not_declared_never_inferred`,
+  `test_finding_rows_are_verbatim`, `test_notes_text_is_the_one_notes_value_or_nothing`. The live
+  `show --json` carries every one of those blocks, and the `--how` source is printed verbatim by
+  `test_change_rows_keep_how_verbatim_and_dash_the_empty_at`.
+
+  ## Job 3 — understand the next action in the CLI
+
+  The page renders no `status.next` block by design; `james status --json` answers `next.code:
+  stale` for this store, and the page only prints james' counts
+  (`test_total_is_status_total_never_len_cards`). The advice stays in the terminal.
+
+  ## Job 4 — prepare the exact command to act
+
+  The five action sub-modals build exact command text and never execute it:
+  `test_five_actions_in_order`, `test_start_builds_the_exact_plan_step_from_the_owner_input`,
+  `test_stop_and_destroy_build_the_exact_plan_step`, `test_ssh_previews_the_declared_access_and_disables_without_an_address`,
+  `test_tunnel_needs_a_local_mapping_and_an_address`. No copyable string carries `--yes` or a plan
+  id (`test_no_command_carries_a_placeholder_or_a_confirmation_flag`) and the command section
+  reaches no clipboard, network or clock (`test_the_command_section_reaches_no_clipboard_network_or_clock`).
+
+  ## Job 5 — audit changes
+
+  Activity is the card's own `change_log`, rendered with actor, verb and `--how`
+  (`test_change_rows_keep_how_verbatim_and_dash_the_empty_at`); there is no second history table.
+
+  ## Refusals (PRD §4), demonstrated on the live router
+
+  | Refusal | Evidence |
+  |---|---|
+  | no store of its own | `tests/test_readonly_gates.py::test_g3_the_client_and_api_open_no_store` |
+  | no write verbs | live `POST /cards` answered `405`; `tests/test_dashboard_james.py::test_every_write_method_is_405` |
+  | no billed action | `tests/test_readonly_gates.py::test_g4_no_route_and_no_copy_text_can_bill` |
+  | no cost model | `test_day_cost_prints_james_value_without_arithmetic` |
+  | no state or derived field | `tests/test_readonly_gates.py::test_g5_stderr_and_unused_fields_never_surface` |
+  | no agent surface | `tests/test_readonly_gates.py::test_g7_the_plugin_has_no_agent_surface` |
+  | no secrets | `tests/test_readonly_gates.py::test_g5_negative_a_leaked_secret_trips_the_gate` |
+
+  ## Live route answers (james v1.3.0, the real one-card store)
+
+  | Route | Status | Answer |
+  |---|---|---|
+  | `/status` | 200 | `ok:true`, `total:1`, `next.code:stale` |
+  | `/cards` | 200 | `ok:true`, one card |
+  | `/card/gms-storage1-fit` | 200 | `ok:true`, `derived: {liveness: down, freshness: UNKNOWN, service_set: [UNKNOWN]}` |
+  | `/info` | 200 | plugin `1.0.0`, james version verbatim |
+  | `/check` | 200 | `ok:true` |
+  | `/doctor` | 200 | `ok:true` |
+  | `/sync?adapter=aws&region=ap-northeast-1` | 200 | `ok:true` |
+  | `POST /cards` | 405 | refused |
+  | `/card/not an id` | 400 | james' own id rule, before any argv |
+
+  ## Suite state at the walk
+
+  `node tests/ui/esm-render.mjs` → `PASS 262 checks`, 41 recorded requests, all GET.
+  `node --test tests/ui/{core,dialog,commands}.test.mjs` → 37 pass.
+  `python -m pytest tests -q` → 183 passed.
+
+  ## Honest gaps
+
+  R45.1 and R47.3 claim "the whole suite is green"; no quoted line can assert that, so they stay
+  `not_run` in the corpus. The suites were run at this walk and their counts are above, but that
+  is a run record, not a witness line.
+---

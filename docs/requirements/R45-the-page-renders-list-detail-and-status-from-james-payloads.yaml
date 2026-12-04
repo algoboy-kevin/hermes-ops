@@ -32,29 +32,29 @@ criteria:
     evidence: '"def test_core_still_pinned_and_dialog_section_present() -> None:" -- tests/test_desktop_assets.py:409'
   - id: R45.5
     text: "the card dialog renders Activity and Comments as tabs; the Activity count equals len(change_log) and Comments is rendered disabled, unfocusable and without a count"
-    state: not_run
-    evidence_level: none
-    evidence: ""
+    state: passed
+    evidence_level: unit
+    evidence: '""R45.5: the Activity tab carries the change_log count (got " + JSON.stringify(text(one("tab-activity")).trim()) + ")")" -- tests/ui/esm-render.mjs:774'
   - id: R45.6
     text: "a collapsed activity row shows the verb phrase, the field and the date only; no substring of `how` renders until the row is expanded, and the expanded line equals `how` byte for byte"
-    state: not_run
-    evidence_level: none
-    evidence: ""
+    state: passed
+    evidence_level: unit
+    evidence: '""R45.6: the source line is `how` verbatim (got " + JSON.stringify(text(source[0])) + ")")" -- tests/ui/esm-render.mjs:793'
   - id: R45.7
     text: "an empty `change_log[].at` renders `no date` and an RFC3339 `at` renders a relative time with the raw stamp in the title"
-    state: not_run
-    evidence_level: none
-    evidence: ""
+    state: passed
+    evidence_level: unit
+    evidence: '"test("test_relative_time_reads_the_stamp_it_is_given", () => {" -- tests/ui/dialog.test.mjs:279'
   - id: R45.8
     text: "a fleet tile shows its adapter as a chip and a cost chip that always carries a unit; `cost_per_day` of `?` renders `? /day` with a no-declared-rate tooltip and no bare `?` is rendered anywhere"
-    state: not_run
-    evidence_level: none
-    evidence: ""
+    state: passed
+    evidence_level: unit
+    evidence: '""R45.8: a priced chip is james'' string with a $ prefix and a /day unit (got " +" -- tests/ui/esm-render.mjs:653'
   - id: R45.9
     text: "the Observed Specs value is a pure unit conversion or the payload verbatim: `7802 MiB` renders `7.6 GiB`, `8192 MiB` renders `8 GiB`, an unmatched string renders unchanged, and no value is rounded"
-    state: not_run
-    evidence_level: none
-    evidence: ""
+    state: passed
+    evidence_level: unit
+    evidence: '"test("test_specs_shorten_by_unit_conversion_only", () => {" -- tests/ui/dialog.test.mjs:318'
 body: |
   ## Notes
 
