@@ -1,39 +1,41 @@
 {
   "body": "",
   "card": {
-    "Adapter": "aws",
-    "ChangeLog": [
+    "adapter": "aws",
+    "change_log": [
       {
-        "At": "",
-        "Field": "state",
-        "How": "james import-ops",
-        "Verb": "observe"
+        "at": "",
+        "field": "state",
+        "how": "james import-ops",
+        "verb": "observe"
       }
     ],
-    "Declared": {
-      "DesiredBuild": "",
-      "HourlyRate": "",
-      "Keep": true,
-      "KeyPointer": "~/.ssh/kevin-tailscale-tokyo.pem",
-      "LoginUser": "ubuntu",
-      "MonthlyRate": "",
-      "Notes": "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24",
-      "Port": 22,
-      "Purpose": "STORAGE1 8GiB ARM fit test",
-      "RateSource": "catalog",
-      "Route": ""
+    "declared": {
+      "desired_build": "",
+      "hourly_rate": "",
+      "keep": true,
+      "key_pointer": "~/.ssh/kevin-tailscale-tokyo.pem",
+      "login_user": "ubuntu",
+      "monthly_rate": "",
+      "notes": "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24",
+      "port": 22,
+      "purpose": "STORAGE1 8GiB ARM fit test",
+      "rate_source": "catalog",
+      "route": ""
     },
-    "ID": "gms-storage1-fit",
-    "Name": "gms-storage1-fit",
-    "Observed": {
-      "Address": "",
-      "ProviderID": "i-080a2beab250eb953",
-      "RunningBuild": "",
-      "Size": "t4g.large",
-      "Specs": "2 vCPU / 7802 MiB",
-      "State": "stopped"
+    "id": "gms-storage1-fit",
+    "incarnations": null,
+    "name": "gms-storage1-fit",
+    "observed": {
+      "address": "",
+      "provider_id": "i-080a2beab250eb953",
+      "running_build": "",
+      "size": "t4g.large",
+      "specs": "2 vCPU / 7802 MiB",
+      "state": "stopped"
     },
-    "Watch": null
+    "scope": null,
+    "watch": null
   },
   "command": "show",
   "cost_per_day": "?",

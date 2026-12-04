@@ -181,13 +181,15 @@ def test_core_section_is_pure() -> None:
 #: initialNav+NAV_KEYS, clearFilters).
 #: Re-pinned a fifth time by the v1.0.0 version bump (OPS-39): `const VERSION` again, and that
 #: line is the only difference.
+#: Re-pinned again by OPS-50 (james v1.3.0 keys): `const VERSION` moved to 1.0.1 and the
+#: VERSION line is the only core change; the card-shape fixes are all below the core.
 #: OPS-41 rewired the page onto the james routes and deleted the computed renderers, so the
 #: core changed wholesale: `STATES`/`ATTENTION`/`tallies`/`sortCards`/`filterCards`' derived
 #: filters/`dollarChip`/`mountChips`/`keepIcon`/`fleetParts`/`tileModel`/`RESERVED*`/`NEW_INSTANCE`
 #: are gone; `countRows`, `totalOf`, `adapterOptions`, `dayCost`, `asRows`, `errorCode`,
 #: `errorMessage`, `errorFix`, `errorText` and `versionLabels` are new, and the paths are now
 #: `/status`, `/cards`, `/info` and `/card/{id}`. Any further core change must fail this test.
-CORE_SHA256 = "69d2df295110f7fe8b4dcf36805e7c314faf2d968dda817e6c35d303a881258f"
+CORE_SHA256 = "c594b34ce9141d371749b3e30aa93a2a04e52e0244a3e434eab28d5363bb2da5"
 
 
 def core_bytes(text: str) -> bytes:

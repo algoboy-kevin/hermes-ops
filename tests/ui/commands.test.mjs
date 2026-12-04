@@ -194,7 +194,7 @@ test("test_ssh_previews_the_declared_access_and_disables_without_an_address", ()
     ' --user "ubuntu" --port 22 --key "~/.ssh/kevin-tailscale-tokyo.pem" --print')
   assert.equal(declared.complete, false, "no observed address means nothing to copy")
   assert.equal(declared.copyable, false)
-  assert.ok(declared.note.includes("Observed.Address is empty"), declared.note)
+  assert.ok(declared.note.includes("observed.address is empty"), declared.note)
 
   // overrides, and port 0/empty omits the flag
   assert.equal(commandOf(GMS, "ssh", { user: "root", port: "2222", key: "~/.ssh/k" }),
@@ -235,7 +235,7 @@ test("test_tunnel_needs_a_local_mapping_and_an_address", () => {
   // no address is reported even with a mapping
   const noAddress = build(STORAGE, "tunnel", { local: "8080:localhost:5432" })
   assert.equal(noAddress.complete, false)
-  assert.ok(noAddress.note.includes("Observed.Address is empty"), noAddress.note)
+  assert.ok(noAddress.note.includes("observed.address is empty"), noAddress.note)
   assert.ok(!noAddress.command.includes("<"), noAddress.command)
 
   // the mapping is named as owner-supplied, never [not in backend]

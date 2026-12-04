@@ -90,38 +90,40 @@ LIST = {
     "findings": None,
 }
 
-_CHANGE = {"Field": "state", "Verb": "observe", "How": "james import-ops",
-           "At": ""}
+_CHANGE = {"field": "state", "verb": "observe", "how": "james import-ops",
+           "at": ""}
 
 SHOW_STORAGE = {
     "schema": 1, "command": "show", "ok": True,
     "card": {
-        "ID": "gms-storage1-fit",
-        "Name": "gms-storage1-fit",
-        "Adapter": "aws",
-        "Declared": {
-            "Purpose": "STORAGE1 8GiB ARM fit test",
-            "Notes": "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24",
-            "Keep": True,
-            "KeyPointer": "~/.ssh/kevin-tailscale-tokyo.pem",
-            "LoginUser": "ubuntu",
-            "Port": 22,
-            "Route": "",
-            "HourlyRate": "",
-            "MonthlyRate": "",
-            "RateSource": "catalog",
-            "DesiredBuild": "",
+        "id": "gms-storage1-fit",
+        "name": "gms-storage1-fit",
+        "adapter": "aws",
+        "declared": {
+            "purpose": "STORAGE1 8GiB ARM fit test",
+            "notes": "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24",
+            "keep": True,
+            "key_pointer": "~/.ssh/kevin-tailscale-tokyo.pem",
+            "login_user": "ubuntu",
+            "port": 22,
+            "route": "",
+            "hourly_rate": "",
+            "monthly_rate": "",
+            "rate_source": "catalog",
+            "desired_build": "",
         },
-        "Observed": {
-            "State": "stopped",
-            "Address": "",
-            "Size": "t4g.large",
-            "Specs": "2 vCPU / 7802 MiB",
-            "RunningBuild": "",
-            "ProviderID": "i-080a2beab250eb953",
+        "observed": {
+            "state": "stopped",
+            "address": "",
+            "size": "t4g.large",
+            "specs": "2 vCPU / 7802 MiB",
+            "running_build": "",
+            "provider_id": "i-080a2beab250eb953",
         },
-        "Watch": None,
-        "ChangeLog": [_CHANGE],
+        "watch": None,
+        "scope": None,
+        "incarnations": None,
+        "change_log": [_CHANGE],
     },
     "body": "",
     "section": "",
@@ -137,23 +139,25 @@ SHOW_STORAGE = {
 SHOW_RECORDER = {
     "schema": 1, "command": "show", "ok": True,
     "card": {
-        "ID": "gms-recorder",
-        "Name": "gms-recorder",
-        "Adapter": "digitalocean",
-        "Declared": {
-            "Purpose": "record calls", "Notes": "", "Keep": False,
-            "KeyPointer": "", "LoginUser": "", "Port": 0, "Route": "",
-            "HourlyRate": "0.05", "MonthlyRate": "", "RateSource": "manual",
-            "DesiredBuild": "",
+        "id": "gms-recorder",
+        "name": "gms-recorder",
+        "adapter": "digitalocean",
+        "declared": {
+            "purpose": "record calls", "notes": "", "keep": False,
+            "key_pointer": "", "login_user": "", "port": 0, "route": "",
+            "hourly_rate": "0.05", "monthly_rate": "", "rate_source": "manual",
+            "desired_build": "",
         },
-        "Observed": {
-            "State": "running", "Address": "10.0.0.4", "Size": "s-1vcpu-1gb",
-            "Specs": "1 vCPU / 1024 MiB", "RunningBuild": "82ddc55",
-            "ProviderID": "398124477",
+        "observed": {
+            "state": "running", "address": "10.0.0.4", "size": "s-1vcpu-1gb",
+            "specs": "1 vCPU / 1024 MiB", "running_build": "82ddc55",
+            "provider_id": "398124477",
         },
-        "Watch": None,
-        "ChangeLog": [{"Field": "state", "Verb": "observe",
-                       "How": "doctl compute droplet list", "At": ""}],
+        "watch": None,
+        "scope": None,
+        "incarnations": None,
+        "change_log": [{"field": "state", "verb": "observe",
+                        "how": "doctl compute droplet list", "at": ""}],
     },
     "body": "",
     "section": "",
@@ -426,8 +430,8 @@ def test_unknown_card_is_a_404_with_james_own_message(client):
 
 def test_a_known_card_is_shown_verbatim(client):
     body = client.get(PREFIX + "/card/" + SHOW_ID).json()
-    assert body["card"]["ID"] == SHOW_ID
-    assert body["card"]["Observed"]["State"] == "stopped"
+    assert body["card"]["id"] == SHOW_ID
+    assert body["card"]["observed"]["state"] == "stopped"
     assert body["cost_per_day"] == "?"
 
 

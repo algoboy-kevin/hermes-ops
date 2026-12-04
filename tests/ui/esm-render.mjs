@@ -713,35 +713,35 @@ route = registered.find((contribution) => contribution.area === "routes")
     "R6: the left pane scrolls independently")
 
   const detail = DETAIL["gms-recorder"]
-  check(text(one("dialog-title")).trim() === detail.card.Name, "R6: the dialog title is show.card.Name")
-  check(text(one("dialog-state")).includes("Running"), "R6: the dialog shows Observed.State")
+  check(text(one("dialog-title")).trim() === detail.card.name, "R6: the dialog title is show.card.name")
+  check(text(one("dialog-state")).includes("Running"), "R6: the dialog shows observed.state")
   check(text(one("dialog-cost")).trim() === "1.20/day", "R6: the dialog shows show.cost_per_day")
-  check(text(one("dialog-adapter")).trim() === "digitalocean", "R6: the header shows show.card.Adapter")
+  check(text(one("dialog-adapter")).trim() === "digitalocean", "R6: the header shows show.card.adapter")
 
   const declared = byId("declared-row")
   check(JSON.stringify(declared.map((node) => node.props["data-key"])) ===
     JSON.stringify(dialogModel.declaredRows(detail.card).map((row) => row.key)),
     "R6: the Declared rows are the non-empty Declared fields (got " +
     JSON.stringify(declared.map((node) => node.props["data-key"])) + ")")
-  check(declared.every((node) => node.props["data-key"] !== "Notes"),
+  check(declared.every((node) => node.props["data-key"] !== "notes"),
     "R6: Declared carries no Notes row (the notes block owns it)")
-  const purpose = declared.find((node) => node.props["data-key"] === "Purpose")
+  const purpose = declared.find((node) => node.props["data-key"] === "purpose")
   check(Boolean(purpose) && text(within(purpose, "declared-value")[0]).trim() === "record calls",
-    "R6: Declared.Purpose is printed verbatim")
+    "R6: declared.purpose is printed verbatim")
 
   const observed = byId("observed-row")
   check(observed.length === 6, "R6: all six Observed rows render (got " + observed.length + ")")
-  const address = observed.find((node) => node.props["data-key"] === "Address")
+  const address = observed.find((node) => node.props["data-key"] === "address")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
-    "R6: Observed.Address is verbatim")
+    "R6: observed.address is verbatim")
 
   // the change log is the left pane's Activity section
   const changes = within(one("change-log"), "change-row")
-  check(changes.length === detail.card.ChangeLog.length, "R6: one row per ChangeLog entry")
-  check(text(within(changes[0], "change-how")[0]).trim() === detail.card.ChangeLog[0].How,
-    "R6: ChangeLog[].How stays visible verbatim")
+  check(changes.length === detail.card.change_log.length, "R6: one row per ChangeLog entry")
+  check(text(within(changes[0], "change-how")[0]).trim() === detail.card.change_log[0].how,
+    "R6: change_log[].how stays visible verbatim")
   check(text(within(changes[0], "change-at")[0]).trim() === "\u2014",
-    "R6: an empty ChangeLog[].At reads as the em dash")
+    "R6: an empty change_log[].at reads as the em dash")
   check(within(main, "change-log").length === 1 && within(meta, "change-log").length === 0,
     "R6: Activity (change-log) lives in dialog-main, not in dialog-meta")
   check(text(dialog).includes("Activity"), "R6: the change log is labelled Activity")
@@ -749,19 +749,19 @@ route = registered.find((contribution) => contribution.area === "routes")
   // Comments: read-only, and honest about the backend
   const comments = within(main, "dialog-comments")
   check(comments.length === 1, "R6: the Comments section is in the left pane")
-  check(text(comments[0]).trim() === "Comments are not available in james v1.2.0.",
+  check(text(comments[0]).trim() === "Comments are not available in james v1.3.0.",
     "R6: Comments states the empty case verbatim (got " + JSON.stringify(text(comments[0]).trim()) + ")")
   check(within(meta, "dialog-comments").length === 0, "R6: Comments is not in the right pane")
 
-  // an empty Declared.Notes draws no block: the notes block prints a value once, never a blank
+  // an empty declared.notes draws no block: the notes block prints a value once, never a blank
   check(byId("dialog-notes").length === 0,
-    "R6: an empty Declared.Notes renders no notes block (got " + byId("dialog-notes").length + ")")
+    "R6: an empty declared.notes renders no notes block (got " + byId("dialog-notes").length + ")")
 
   // identity: id and adapter only; the title owns name and cost
   check(Boolean(one("meta-id")) && Boolean(one("meta-adapter")),
     "R6: the right pane carries the card id and adapter")
-  check(text(one("meta-id")).includes(detail.card.ID), "R6: meta-id prints show.card.ID")
-  check(text(one("meta-adapter")).includes(detail.card.Adapter), "R6: meta-adapter prints show.card.Adapter")
+  check(text(one("meta-id")).includes(detail.card.id), "R6: meta-id prints show.card.id")
+  check(text(one("meta-adapter")).includes(detail.card.adapter), "R6: meta-adapter prints show.card.adapter")
   check(one("meta-name") === undefined && one("meta-cost") === undefined,
     "R6: the right pane repeats neither Name nor Cost (the title owns them)")
 
@@ -801,18 +801,18 @@ route = registered.find((contribution) => contribution.area === "routes")
   const detail = DETAIL["gms-storage1-fit"]
   const observed = byId("observed-row")
   const value = (key) => text(within(observed.find((node) => node.props["data-key"] === key), "observed-value")[0]).trim()
-  check(value("Address") === "\u2014", "R7: an empty Observed.Address reads as the em dash")
-  check(value("RunningBuild") === "\u2014", "R7: an empty RunningBuild reads as the em dash")
-  check(value("State") === "stopped", "R7: Observed.State is verbatim")
+  check(value("address") === "\u2014", "R7: an empty observed.address reads as the em dash")
+  check(value("running_build") === "\u2014", "R7: an empty RunningBuild reads as the em dash")
+  check(value("state") === "stopped", "R7: observed.state is verbatim")
   check(text(one("dialog-cost")).trim() === "?", "R7: an unpriced card keeps james' ?")
 
   const declaredKey = (key) => {
     const row = byId("declared-row").find((node) => node.props["data-key"] === key)
     return row ? text(within(row, "declared-value")[0]).trim() : null
   }
-  check(declaredKey("Keep") === "true", "R7: Declared.Keep renders as james sent it")
-  check(declaredKey("KeyPointer") === detail.card.Declared.KeyPointer,
-    "R7: Declared.KeyPointer is the path string, never opened")
+  check(declaredKey("keep") === "true", "R7: declared.keep renders as james sent it")
+  check(declaredKey("key_pointer") === detail.card.declared.key_pointer,
+    "R7: declared.key_pointer is the path string, never opened")
 
   const findings = within(one("card-dialog"), "detail-finding")
   check(findings.length === detail.findings.length, "R7: the card's own findings render")
@@ -825,11 +825,11 @@ route = registered.find((contribution) => contribution.area === "routes")
   // OPS-45: the description prints exactly once, under the title, and never as a Declared row
   const notes = byId("dialog-notes")
   check(notes.length === 1, "R7: dialog-notes renders exactly once (got " + notes.length + ")")
-  check(text(notes[0]).trim() === detail.card.Declared.Notes,
-    "R7: the notes block is Declared.Notes verbatim (got " + JSON.stringify(text(notes[0])) + ")")
-  check(text(one("card-dialog")).split(detail.card.Declared.Notes).length - 1 === 1,
+  check(text(notes[0]).trim() === detail.card.declared.notes,
+    "R7: the notes block is declared.notes verbatim (got " + JSON.stringify(text(notes[0])) + ")")
+  check(text(one("card-dialog")).split(detail.card.declared.notes).length - 1 === 1,
     "R7: the description text appears once in the whole dialog")
-  check(byId("declared-row").every((node) => node.props["data-key"] !== "Notes"),
+  check(byId("declared-row").every((node) => node.props["data-key"] !== "notes"),
     "R7: no declared-row carries Notes")
   noRenderErrors("R7")
 }
@@ -970,15 +970,15 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(one("action-address").props.readOnly === true, "R11: the address is read-only")
   check(one("action-address").props.value === "\u2014", "R11: the empty address reads as the em dash")
   const storageDetail = DETAIL["gms-storage1-fit"]
-  check(one("action-user").props.value === storageDetail.card.Declared.LoginUser,
+  check(one("action-user").props.value === storageDetail.card.declared.login_user,
     "R11: User is prefilled from Declared")
-  check(String(one("action-port").props.value) === String(storageDetail.card.Declared.Port),
+  check(String(one("action-port").props.value) === String(storageDetail.card.declared.port),
     "R11: Port is prefilled from Declared")
-  check(one("action-key").props.value === storageDetail.card.Declared.KeyPointer,
+  check(one("action-key").props.value === storageDetail.card.declared.key_pointer,
     "R11: Key is prefilled from Declared")
   check(one("action-copy").props.disabled === true,
     "R11: tunnel copy is disabled without an address or a local mapping")
-  check(text(one("action-note")).includes("Observed.Address is empty"),
+  check(text(one("action-note")).includes("observed.address is empty"),
     "R11: the note says the address is missing (got " + JSON.stringify(text(one("action-note"))) + ")")
   const local = one("action-local")
   local.props.onChange({ target: { value: "8080:localhost:5432" } })
