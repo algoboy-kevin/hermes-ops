@@ -245,10 +245,10 @@ LIST = {
 
 SHOW = {
     "schema": 1, "command": "show", "ok": True,
-    "card": {"ID": CARD_ID, "Name": CARD_ID, "Adapter": "digitalocean",
-             "Declared": {"LoginUser": "root", "Port": 22, "KeyPointer": "~/.ssh/k.pem"},
-             "Observed": {"State": "running", "Address": "10.0.0.4"},
-             "Watch": None, "ChangeLog": []},
+    "card": {"id": CARD_ID, "name": CARD_ID, "adapter": "digitalocean",
+             "declared": {"login_user": "root", "port": 22, "key_pointer": "~/.ssh/k.pem"},
+             "observed": {"state": "running", "address": "10.0.0.4"},
+             "watch": None, "change_log": []},
     "body": "", "section": "", "cost_per_day": "1.20", "findings": [],
 }
 

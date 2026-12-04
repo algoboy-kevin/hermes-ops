@@ -10,7 +10,7 @@
  *
  * `detail-*.json` are the bodies the real API returned for `GET /card/{id}` over fake
  * james v1.2.0 shapes (tests/test_ui_fixtures.py): `show.card` keys capitalised, `Watch`
- * null, `ChangeLog[].At` empty, an empty `Observed.Address` on the stopped card.
+ * null, `change_log[].at` empty, an empty `observed.address` on the stopped card.
  *
  * Run: node --test tests/ui/dialog.test.mjs
  */
@@ -83,13 +83,13 @@ test("test_shown_text_and_present", () => {
 // ------------------------------------------------------------ declaredRows
 test("test_declared_rows_omit_empty_fields_in_schema_order", () => {
   const gms = dialogModel.declaredRows(GMS.card)
-  assert.deepEqual(gms.map((row) => row.key), ["Purpose", "Keep", "Port", "HourlyRate", "RateSource"])
+  assert.deepEqual(gms.map((row) => row.key), ["purpose", "keep", "port", "hourly_rate", "rate_source"])
   const value = (rows, key) => rows.find((row) => row.key === key).value
-  assert.equal(value(gms, "Purpose"), "record calls")
-  assert.equal(value(gms, "Keep"), "false", "a false Keep is a value, not an empty field")
-  assert.equal(value(gms, "Port"), "0", "james' 0 is printed as 0")
-  assert.equal(value(gms, "HourlyRate"), "0.05")
-  assert.equal(value(gms, "RateSource"), "manual")
+  assert.equal(value(gms, "purpose"), "record calls")
+  assert.equal(value(gms, "keep"), "false", "a false Keep is a value, not an empty field")
+  assert.equal(value(gms, "port"), "0", "james' 0 is printed as 0")
+  assert.equal(value(gms, "hourly_rate"), "0.05")
+  assert.equal(value(gms, "rate_source"), "manual")
   for (const row of gms) {
     assert.deepEqual(Object.keys(row).sort(), ["key", "label", "value"])
     assert.equal(typeof row.label, "string")
@@ -98,19 +98,19 @@ test("test_declared_rows_omit_empty_fields_in_schema_order", () => {
 
   const storage = dialogModel.declaredRows(STORAGE.card)
   assert.deepEqual(storage.map((row) => row.key),
-    ["Purpose", "Keep", "KeyPointer", "LoginUser", "Port", "RateSource"])
-  assert.equal(value(storage, "Keep"), "true")
-  assert.equal(value(storage, "LoginUser"), "ubuntu")
-  assert.equal(value(storage, "Port"), "22")
+    ["purpose", "keep", "key_pointer", "login_user", "port", "rate_source"])
+  assert.equal(value(storage, "keep"), "true")
+  assert.equal(value(storage, "login_user"), "ubuntu")
+  assert.equal(value(storage, "port"), "22")
   // KeyPointer stays a path string: the page never opens a key
-  assert.equal(value(storage, "KeyPointer"), "~/.ssh/kevin-tailscale-tokyo.pem")
+  assert.equal(value(storage, "key_pointer"), "~/.ssh/kevin-tailscale-tokyo.pem")
   // Notes is not a Declared row any more: the dialog prints it once, under the title
-  assert.equal(storage.some((row) => row.key === "Notes"), false)
-  assert.equal(dialogModel.DECLARED_FIELDS.some((entry) => entry[0] === "Notes"), false)
+  assert.equal(storage.some((row) => row.key === "notes"), false)
+  assert.equal(dialogModel.DECLARED_FIELDS.some((entry) => entry[0] === "notes"), false)
 
   assert.deepEqual(dialogModel.declaredRows({}), [])
   assert.deepEqual(dialogModel.declaredRows(null), [])
-  assert.deepEqual(dialogModel.declaredRows({ Declared: {} }), [])
+  assert.deepEqual(dialogModel.declaredRows({ declared: {} }), [])
 })
 
 // --------------------------------------------------------------- notesText
@@ -118,41 +118,41 @@ test("test_notes_text_is_the_one_notes_value_or_nothing", () => {
   // the storage card carries a description: it comes back verbatim, as a string
   assert.equal(dialogModel.notesText(STORAGE.card),
     "v0.1.2-dev fit run; rollback compose.aster.yaml.pre-gms24")
-  assert.equal(STORAGE.card.Declared.Notes, dialogModel.notesText(STORAGE.card))
+  assert.equal(STORAGE.card.declared.notes, dialogModel.notesText(STORAGE.card))
   // the recorder's Notes is james' empty string: nothing to print, so nothing is returned
-  assert.equal(GMS.card.Declared.Notes, "")
+  assert.equal(GMS.card.declared.notes, "")
   assert.equal(dialogModel.notesText(GMS.card), "")
   // an absent card, an absent Declared and an absent Notes are all "no notes", never "undefined"
   assert.equal(dialogModel.notesText(null), "")
   assert.equal(dialogModel.notesText(undefined), "")
   assert.equal(dialogModel.notesText({}), "")
-  assert.equal(dialogModel.notesText({ Declared: null }), "")
-  assert.equal(dialogModel.notesText({ Declared: { Notes: null } }), "")
-  assert.equal(dialogModel.notesText({ Declared: { Notes: "" } }), "")
+  assert.equal(dialogModel.notesText({ declared: null }), "")
+  assert.equal(dialogModel.notesText({ declared: { notes: null } }), "")
+  assert.equal(dialogModel.notesText({ declared: { notes: "" } }), "")
   // 0 is a value, so it prints as "0"
-  assert.equal(dialogModel.notesText({ Declared: { Notes: 0 } }), "0")
+  assert.equal(dialogModel.notesText({ declared: { notes: 0 } }), "0")
 })
 
 // ------------------------------------------------------------ observedRows
 test("test_observed_rows_always_render_and_dash_the_empty", () => {
   const rows = dialogModel.observedRows(GMS.card)
   assert.deepEqual(rows.map((row) => row.key),
-    ["State", "Address", "Size", "Specs", "RunningBuild", "ProviderID"])
+    ["state", "address", "size", "specs", "running_build", "provider_id"])
   const value = (key) => rows.find((row) => row.key === key).value
-  assert.equal(value("State"), "running")
-  assert.equal(value("Address"), "10.0.0.4")
-  assert.equal(value("Size"), "s-1vcpu-1gb")
-  assert.equal(value("Specs"), "1 vCPU / 1024 MiB")
-  assert.equal(value("RunningBuild"), "82ddc55")
-  assert.equal(value("ProviderID"), "398124477")
+  assert.equal(value("state"), "running")
+  assert.equal(value("address"), "10.0.0.4")
+  assert.equal(value("size"), "s-1vcpu-1gb")
+  assert.equal(value("specs"), "1 vCPU / 1024 MiB")
+  assert.equal(value("running_build"), "82ddc55")
+  assert.equal(value("provider_id"), "398124477")
 
   const stopped = dialogModel.observedRows(STORAGE.card)
   const stoppedValue = (key) => stopped.find((row) => row.key === key).value
   // the stopped card has no address and no running build: an em dash, never a guess
-  assert.equal(stoppedValue("Address"), DASH)
-  assert.equal(stoppedValue("RunningBuild"), DASH)
-  assert.equal(stoppedValue("State"), "stopped")
-  assert.equal(stoppedValue("Size"), "t4g.large")
+  assert.equal(stoppedValue("address"), DASH)
+  assert.equal(stoppedValue("running_build"), DASH)
+  assert.equal(stoppedValue("state"), "stopped")
+  assert.equal(stoppedValue("size"), "t4g.large")
   // all six rows render even when james sent nothing
   const empty = dialogModel.observedRows({})
   assert.equal(empty.length, 6)
@@ -167,14 +167,14 @@ test("test_change_rows_keep_how_verbatim_and_dash_the_empty_at", () => {
     field: "state", verb: "observe", how: "doctl compute droplet list", at: DASH
   })
   // the live `At` is "" and reads as the dash; no age is derived from it
-  assert.equal(GMS.card.ChangeLog[0].At, "")
+  assert.equal(GMS.card.change_log[0].at, "")
   const storage = dialogModel.changeRows(STORAGE.card)
   assert.equal(storage[0].how, "james import-ops")
   assert.equal(storage[0].at, DASH)
 
   assert.deepEqual(dialogModel.changeRows({}), [])
   assert.deepEqual(dialogModel.changeRows(null), [])
-  assert.deepEqual(dialogModel.changeRows({ ChangeLog: null }), [])
+  assert.deepEqual(dialogModel.changeRows({ change_log: null }), [])
   // every field is a string, never undefined
   for (const row of rows.concat(storage)) {
     for (const key of ["field", "verb", "how", "at"]) {
@@ -222,11 +222,11 @@ test("test_watch_is_not_declared_never_inferred", () => {
   assert.equal(dialogModel.NOT_DECLARED, "not declared")
   assert.equal(dialogModel.watchText(GMS.card), "not declared")
   assert.equal(dialogModel.watchText(STORAGE.card), "not declared")
-  assert.equal(dialogModel.watchText({ Watch: null }), "not declared")
-  assert.equal(dialogModel.watchText({ Watch: "" }), "not declared")
+  assert.equal(dialogModel.watchText({ watch: null }), "not declared")
+  assert.equal(dialogModel.watchText({ watch: "" }), "not declared")
   assert.equal(dialogModel.watchText({}), "not declared")
-  assert.equal(dialogModel.watchText({ Watch: "process: gms" }), "process: gms")
-  assert.equal(dialogModel.watchText({ Watch: { process: "gms" } }), "{\"process\":\"gms\"}")
+  assert.equal(dialogModel.watchText({ watch: "process: gms" }), "process: gms")
+  assert.equal(dialogModel.watchText({ watch: { process: "gms" } }), "{\"process\":\"gms\"}")
 })
 
 // ------------------------------------------------------------ refresh title

@@ -3,7 +3,7 @@
   "label": "Ops",
   "description": "Read-only viewer over james --json. GET /info, GET /cards, GET /card/{id}, GET /status, GET /check, GET /sync and GET /doctor; every value is a named james field, nothing is written.",
   "icon": "Server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "tab": {
     "hidden": true
   },

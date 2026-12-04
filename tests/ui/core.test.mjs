@@ -230,8 +230,14 @@ test("test_error_text_is_the_architecture_section_4_state", () => {
 test("test_version_labels_read_their_own_fields", () => {
   // /info: the plugin's string top-level, james' whole envelope under `james`
   assert.equal(typeof INFO.version, "string", "info.version is a string, never an object")
-  assert.equal(INFO.version, "1.0.0")
-  assert.deepEqual(core.versionLabels(INFO), { plugin: "v1.0.0", james: "v1.2.0", schema: "1" })
+  // the payload carries the plugin's own version: assert the agreement, not a literal, so a
+  // version bump cannot break this test (it did at 1.0.1)
+  assert.equal(INFO.version, core.VERSION)
+  assert.deepEqual(core.versionLabels(INFO), {
+    plugin: "v" + INFO.version,
+    james: INFO.james.version,
+    schema: String(INFO.james.schema)
+  })
   assert.ok(!core.versionLabels(INFO).james.includes("undefined"))
   assert.ok(!core.versionLabels(INFO).plugin.includes("undefined"))
 

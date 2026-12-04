@@ -54,7 +54,7 @@ import {
 
 const ROUTE = "/ops"
 const PLUGIN_ID = "ops"
-const VERSION = "1.0.0"
+const VERSION = "1.0.1"
 
 //: presentation only: james owns the state vocabulary (`status.counts[].state`), so this
 //: map is an accent lookup, never a list of states. An unknown state renders neutral grey.
@@ -316,47 +316,47 @@ function present(value) {
 //: the Declared fields of §2.2, in the schema's order, with the label the rail shows.
 //: `Notes` is not one of them: the dialog prints it once, under the title.
 const DECLARED_FIELDS = [
-  ["Purpose", "Purpose"],
-  ["Keep", "Keep"],
-  ["KeyPointer", "Key pointer"],
-  ["LoginUser", "Login user"],
-  ["Port", "Port"],
-  ["Route", "Route"],
-  ["HourlyRate", "Hourly rate"],
-  ["MonthlyRate", "Monthly rate"],
-  ["RateSource", "Rate source"],
-  ["DesiredBuild", "Desired build"]
+  ["purpose", "Purpose"],
+  ["keep", "Keep"],
+  ["key_pointer", "Key pointer"],
+  ["login_user", "Login user"],
+  ["port", "Port"],
+  ["route", "Route"],
+  ["hourly_rate", "Hourly rate"],
+  ["monthly_rate", "Monthly rate"],
+  ["rate_source", "Rate source"],
+  ["desired_build", "Desired build"]
 ]
 
-/** Declared: the fields james sent a value for, in schema order. `KeyPointer` is a path
+/** Declared: the fields james sent a value for, in schema order (v1.3.0 lower-case keys). `key_pointer` is a path
  *  string and stays text — the page never opens it. */
 function declaredRows(card) {
-  const declared = (card && card.Declared) || {}
+  const declared = (card && card.declared) || {}
   return DECLARED_FIELDS
     .filter((entry) => present(declared[entry[0]]))
     .map((entry) => ({ key: entry[0], label: entry[1], value: String(declared[entry[0]]) }))
 }
 
-/** `Declared.Notes`, printed exactly once (under the dialog's title): as sent, and nothing
+/** `declared.notes`, printed exactly once (under the dialog's title): as sent, and nothing
  *  at all when james sent none — the dialog never invents a description. */
 function notesText(card) {
-  const declared = (card && card.Declared) || {}
-  return present(declared.Notes) ? String(declared.Notes) : ""
+  const declared = (card && card.declared) || {}
+  return present(declared.notes) ? String(declared.notes) : ""
 }
 
 //: the Observed fields of §2.2 — every one renders, with the dash when james sent ""
 const OBSERVED_FIELDS = [
-  ["State", "State"],
-  ["Address", "Address"],
-  ["Size", "Size"],
-  ["Specs", "Specs"],
-  ["RunningBuild", "Running build"],
-  ["ProviderID", "Provider id"]
+  ["state", "State"],
+  ["address", "Address"],
+  ["size", "Size"],
+  ["specs", "Specs"],
+  ["running_build", "Running build"],
+  ["provider_id", "Provider id"]
 ]
 
 /** Observed: the six fields, each as sent. An empty address reads `—`, never a guess. */
 function observedRows(card) {
-  const observed = (card && card.Observed) || {}
+  const observed = (card && card.observed) || {}
   return OBSERVED_FIELDS.map((entry) => ({
     key: entry[0],
     label: entry[1],
@@ -364,15 +364,15 @@ function observedRows(card) {
   }))
 }
 
-/** `show.card.ChangeLog[]`: field, verb, how (kept verbatim) and the stamp. Live `At` is
+/** `show.card.change_log[]`: field, verb, how (kept verbatim) and the stamp. Live `At` is
  *  "" and reads `—`; no age is derived from it. */
 function changeRows(card) {
-  const log = card && Array.isArray(card.ChangeLog) ? card.ChangeLog : []
+  const log = card && Array.isArray(card.change_log) ? card.change_log : []
   return log.map((row) => ({
-    field: shown(row && row.Field),
-    verb: shown(row && row.Verb),
-    how: shown(row && row.How),
-    at: shown(row && row.At)
+    field: shown(row && row.field),
+    verb: shown(row && row.verb),
+    how: shown(row && row.how),
+    at: shown(row && row.at)
   }))
 }
 
@@ -392,18 +392,18 @@ function findingRows(list) {
 /** The dialog's title row: the card's name, adapter, observed state and cost. */
 function detailTitle(detail) {
   const card = (detail && detail.card) || {}
-  const observed = card.Observed || {}
+  const observed = card.observed || {}
   return {
-    name: shown(card.Name),
-    adapter: text(card.Adapter),
-    state: text(observed.State),
+    name: shown(card.name),
+    adapter: text(card.adapter),
+    state: text(observed.state),
     cost: text(detail && detail.cost_per_day)
   }
 }
 
-/** `show.card.Watch`: live value is null, and the page says "not declared" — it never infers one. */
+/** `show.card.watch`: live value is null, and the page says "not declared" — it never infers one. */
 function watchText(card) {
-  const watch = card && card.Watch
+  const watch = card && card.watch
   if (!present(watch)) return NOT_DECLARED
   if (typeof watch === "string") return watch
   return JSON.stringify(watch)
@@ -483,7 +483,7 @@ const VERB_PREFIX = {
 //: Every input an action can carry. Absent, null and non-strings all read as "".
 const INPUT_FIELDS = ["how", "reason", "region", "account", "user", "port", "key", "local", "remote"]
 
-const MISSING_ADDRESS = "Observed.Address is empty \u2014 nothing to prepare."
+const MISSING_ADDRESS = "observed.address is empty \u2014 nothing to prepare."
 
 /** The input object, normalised to strings so a missing field can never print `undefined`. */
 function actionInput(input) {
@@ -545,12 +545,12 @@ function accessFlags(input) {
  */
 function build(show, key, input) {
   const card = (show && show.card) || {}
-  const observed = card.Observed || {}
+  const observed = card.observed || {}
   const values = actionInput(input)
-  const id = dialogModel.shown(card.ID)
-  const address = dialogModel.shown(observed.Address)
-  const hasAddress = dialogModel.present(observed.Address)
-  const hasID = dialogModel.present(card.ID)
+  const id = dialogModel.shown(card.id)
+  const address = dialogModel.shown(observed.address)
+  const hasAddress = dialogModel.present(observed.address)
+  const hasID = dialogModel.present(card.id)
   const how = values.how.trim()
   const reason = values.reason.trim()
   const local = values.local.trim()
@@ -976,12 +976,12 @@ function ActionField({ label, testid, value, onChange, placeholder, readOnly, re
 /** What an SSH/Tunnel dialog starts with: the card's declared access, or empty fields. */
 function actionPrefill(card, key) {
   if (key !== "ssh" && key !== "tunnel") return {}
-  const declared = (card && card.Declared) || {}
-  const port = Number(declared.Port)
+  const declared = (card && card.declared) || {}
+  const port = Number(declared.port)
   return {
-    user: dialogModel.present(declared.LoginUser) ? String(declared.LoginUser) : "",
-    port: Number.isFinite(port) && port > 0 ? String(declared.Port) : "",
-    key: dialogModel.present(declared.KeyPointer) ? String(declared.KeyPointer) : ""
+    user: dialogModel.present(declared.login_user) ? String(declared.login_user) : "",
+    port: Number.isFinite(port) && port > 0 ? String(declared.port) : "",
+    key: dialogModel.present(declared.key_pointer) ? String(declared.key_pointer) : ""
   }
 }
 
@@ -993,7 +993,7 @@ function actionPrefill(card, key) {
  */
 function ActionDialog({ show, actionKey, onClose }) {
   const card = (show && show.card) || {}
-  const observed = card.Observed || {}
+  const observed = card.observed || {}
   const [input, setInput] = useState(() => actionPrefill(card, actionKey))
   const [copyState, setCopyState] = useState({ done: false, ok: false })
   const entry = commandModel.build(show, actionKey, input)
@@ -1018,7 +1018,7 @@ function ActionDialog({ show, actionKey, onClose }) {
     "data-testid": "action-dialog",
     role: "dialog",
     "aria-modal": "true",
-    "aria-label": entry.label + " command for " + dialogModel.shown(card.ID),
+    "aria-label": entry.label + " command for " + dialogModel.shown(card.id),
     style: {
       width: "min(560px, 92vw)", maxHeight: "min(640px, 88vh)", display: "flex",
       flexDirection: "column", background: "var(--ui-bg-elevated)",
@@ -1031,7 +1031,7 @@ function ActionDialog({ show, actionKey, onClose }) {
     },
       h("span", { "data-testid": "action-label", style: { fontSize: 13, fontWeight: 650, color: UI.text } }, entry.label),
       h("span", { "data-testid": "action-card-id", style: { ...mono, fontSize: 10.5, color: UI.quaternary } },
-        dialogModel.shown(card.ID)),
+        dialogModel.shown(card.id)),
       h("button", {
         type: "button",
         "data-testid": "action-close",
@@ -1066,7 +1066,7 @@ function ActionDialog({ show, actionKey, onClose }) {
 
       isAccess
         ? h(ActionField, { key: "address", label: "Address", testid: "action-address", readOnly: true,
-          value: dialogModel.shown(observed.Address) })
+          value: dialogModel.shown(observed.address) })
         : null,
       isAccess
         ? h("div", { style: { display: "flex", gap: 8 } },
@@ -1335,7 +1335,7 @@ function CardDialog({ ctx, id, onClose }) {
               key: "comments",
               "data-testid": "dialog-comments",
               style: mutedText
-            }, "Comments are not available in james v1.2.0."),
+            }, "Comments are not available in james v1.3.0."),
 
             detail.body
               ? h("div", { key: "body" },
@@ -1361,11 +1361,11 @@ function CardDialog({ ctx, id, onClose }) {
             h("div", { "data-testid": "meta-id" },
               h("div", { style: sectionLabel }, "Id"),
               h("div", { style: { ...mono, fontSize: 12, color: UI.text, wordBreak: "break-all" } },
-                dialogModel.shown(card && card.ID))),
+                dialogModel.shown(card && card.id))),
             h("div", { "data-testid": "meta-adapter" },
               h("div", { style: sectionLabel }, "Adapter"),
               h("div", { style: { ...mono, fontSize: 12, color: UI.text } },
-                dialogModel.shown(card && card.Adapter))),
+                dialogModel.shown(card && card.adapter))),
 
             h("div", { "data-testid": "declared-rows", style: { display: "flex", flexDirection: "column", gap: 4 } },
               h("div", { style: sectionLabel }, "Declared"),
@@ -1379,7 +1379,7 @@ function CardDialog({ ctx, id, onClose }) {
                   h("span", { style: sectionLabel }, row.label),
                   h("span", {
                     "data-testid": "declared-value",
-                    style: { ...(row.key === "KeyPointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
+                    style: { ...(row.key === "key_pointer" ? mono : {}), fontSize: 12, color: UI.text, wordBreak: "break-word" }
                   }, row.value)))
                 : h("div", { style: mutedText }, "nothing declared")),
 

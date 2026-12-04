@@ -91,7 +91,7 @@ def test_api_serves_from_its_own_client_with_foreign_modules_present(
 
     detail = client.get(PREFIX + "/card/gms-recorder")
     assert detail.status_code == 200, detail.text
-    assert detail.json()["card"]["ID"] == "gms-recorder"
+    assert detail.json()["card"]["id"] == "gms-recorder"
 
     assert client.get(PREFIX + "/card/ghost-box").status_code == 404
     for route in ("/status", "/check", "/doctor", "/info"):

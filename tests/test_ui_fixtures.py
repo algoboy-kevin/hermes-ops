@@ -159,12 +159,12 @@ def test_the_fixture_carries_the_shapes_the_page_reads(monkeypatch,
 
     # /card/{id}: show.card keys are capitalised, Watch is null, ChangeLog has At
     show = payloads["api-card-gms-storage1-fit"]
-    assert {"ID", "Name", "Adapter", "Declared", "Observed", "Watch",
-            "ChangeLog"} <= set(show["card"])
-    assert show["card"]["Watch"] is None
-    assert show["card"]["ChangeLog"][0]["At"] == ""
+    assert {"id", "name", "adapter", "declared", "observed", "watch",
+            "change_log"} <= set(show["card"])
+    assert show["card"]["watch"] is None
+    assert show["card"]["change_log"][0]["at"] == ""
     assert show["cost_per_day"] == "?"
-    assert show["card"]["Declared"]["KeyPointer"] == "~/.ssh/kevin-tailscale-tokyo.pem"
+    assert show["card"]["declared"]["key_pointer"] == "~/.ssh/kevin-tailscale-tokyo.pem"
 
     # /info: the plugin's own version beside james' verbatim answer
     info = payloads["api-info"]
