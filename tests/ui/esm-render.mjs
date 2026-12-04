@@ -735,23 +735,49 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
     "R6: observed.address is verbatim")
 
-  // the change log is the left pane's Activity section
+  // the change log is the left pane's Activity tab: a compact row per entry, source on expand
   const changes = within(one("change-log"), "change-row")
-  check(changes.length === detail.card.change_log.length, "R6: one row per ChangeLog entry")
-  check(text(within(changes[0], "change-how")[0]).trim() === detail.card.change_log[0].how,
-    "R6: change_log[].how stays visible verbatim")
-  check(text(within(changes[0], "change-at")[0]).trim() === "\u2014",
-    "R6: an empty change_log[].at reads as the em dash")
+  check(changes.length === detail.card.change_log.length, "R6: one row per change_log entry")
+  check(text(within(changes[0], "change-verb")[0]) === "observed ",
+    "R6: the row leads with the verb phrase (got " + JSON.stringify(text(within(changes[0], "change-verb")[0])) + ")")
+  check(text(within(changes[0], "change-field")[0]).trim() === detail.card.change_log[0].field,
+    "R6: the row names the field james recorded")
+  check(within(changes[0], "change-how").length === 0,
+    "R6: the collapsed row renders no `how` (the source lives behind the expand)")
+  check(!text(one("change-log")).includes(detail.card.change_log[0].how),
+    "R6: no substring of how appears in the collapsed activity list")
+  check(text(within(changes[0], "change-at")[0]).trim() === dialogModel.NO_DATE,
+    "R6: an empty change_log[].at reads `no date` (got " + JSON.stringify(text(within(changes[0], "change-at")[0]).trim()) + ")")
+  check(within(changes[0], "change-source").length === 0, "R6: a row starts collapsed")
   check(within(main, "change-log").length === 1 && within(meta, "change-log").length === 0,
     "R6: Activity (change-log) lives in dialog-main, not in dialog-meta")
-  check(text(dialog).includes("Activity"), "R6: the change log is labelled Activity")
 
-  // Comments: read-only, and honest about the backend
-  const comments = within(main, "dialog-comments")
-  check(comments.length === 1, "R6: the Comments section is in the left pane")
-  check(text(comments[0]).trim() === "Comments are not available in james v1.3.0.",
-    "R6: Comments states the empty case verbatim (got " + JSON.stringify(text(comments[0]).trim()) + ")")
-  check(within(meta, "dialog-comments").length === 0, "R6: Comments is not in the right pane")
+  // the tabs: Activity selected and counted, Comments rendered disabled with no count
+  check(text(one("tab-activity")).trim() === "Activity \u00b7 " + detail.card.change_log.length,
+    "R45.5: the Activity tab carries the change_log count (got " + JSON.stringify(text(one("tab-activity")).trim()) + ")")
+  check(one("tab-activity").props["aria-selected"] === "true", "R45.5: Activity is the selected tab")
+  const commentsTab = one("tab-comments")
+  check(commentsTab.props.disabled === true && commentsTab.props["aria-disabled"] === "true",
+    "R45.5: the Comments tab is rendered disabled")
+  check(commentsTab.props.tabIndex !== 0 && commentsTab.props.onClick === undefined,
+    "R45.5: the disabled Comments tab is unfocusable and has no click target")
+  check(text(commentsTab).trim() === "Comments \u00b7 \u2014" && !/\d/.test(text(commentsTab)),
+    "R45.5: Comments carries no count")
+  check(String(commentsTab.props.title).includes("parked in issue #81"),
+    "R45.5: the Comments tab states why it is disabled")
+  check(text(one("history-note")).trim() === dialogModel.COMMENTS_NOTE,
+    "R45.5: the pane states the absent comments surface once, in place")
+
+  // expanding a row reveals james' own `how`, byte for byte, and only then
+  await clickNode(changes[0], "expand the first activity row")
+  const source = within(one("change-log"), "change-source")
+  check(source.length === 1, "R45.6: clicking a row expands exactly one source line")
+  check(text(source[0]) === dialogModel.sourceLine({ how: detail.card.change_log[0].how }),
+    "R45.6: the source line is `how` verbatim (got " + JSON.stringify(text(source[0])) + ")")
+  check(one("change-row").props["aria-expanded"] === "true", "R45.6: the expanded row says so")
+  await clickNode(one("change-row"), "collapse the first activity row")
+  check(within(one("change-log"), "change-source").length === 0,
+    "R45.6: a second click collapses it again")
 
   // an empty declared.notes draws no block: the notes block prints a value once, never a blank
   check(byId("dialog-notes").length === 0,

@@ -205,7 +205,7 @@ test("test_error_shape_from_the_backend", () => {
 test("test_error_text_is_the_architecture_section_4_state", () => {
   const missing = core.errorText("james_missing", "", "")
   assert.equal(missing.title, "james is not installed")
-  assert.ok(missing.description.includes("james v1.2.0"), missing.description)
+  assert.ok(missing.description.includes("james v1.3.0"), missing.description)
 
   const store = core.errorText("store_unavailable", "open /Users/x/.james: no such file", "")
   assert.equal(store.title, "The james store is not readable")

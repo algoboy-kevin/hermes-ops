@@ -1,6 +1,6 @@
 id: R45
 title: "The page renders list, detail and status from james payloads without recomputation"
-statement: "When the owner opens the page, the system shall render fleet tiles, status chips, detail fields and findings from `/cards`, `/status`, `/card/{id}`, `/check` and `/doctor` named fields, shall show `?` for unpriced cards and `UNKNOWN` for absent derived rows, and shall omit mounts, incarnations, liveness, untracked and drift."
+statement: "When the owner opens the page, the system shall render fleet tiles, status chips, detail fields and findings from `/cards`, `/status`, `/card/{id}`, `/check` and `/doctor` named fields, shall show `?` for unpriced cards and `UNKNOWN` for absent derived rows, shall omit mounts, incarnations, liveness, untracked and drift, and may shorten one declared string by unit conversion only (a `specs` `N MiB` value to GiB, exact to one decimal, falling back to the payload verbatim) — never by rounding or by recomputing a fact."
 rationale: "The page must be legible without becoming a second backend or inventing values."
 priority: must
 phase: "v1.0.0"
@@ -19,17 +19,42 @@ criteria:
     text: "every displayed value traces to a named field; no client-side cost or staleness arithmetic"
     state: passed
     evidence_level: unit
-    evidence: "\"def test_page_reads_only_the_james_routes() -> None:\" -- tests/test_desktop_assets.py:289"
+    evidence: '"def test_page_reads_only_the_james_routes() -> None:" -- tests/test_desktop_assets.py:291'
   - id: R45.3
     text: "`?` and `UNKNOWN` rules are honored and no mount/incarnation/liveness/untracked/drift row is rendered"
     state: passed
     evidence_level: unit
-    evidence: "\"def test_removed_renderers_are_gone() -> None:\" -- tests/test_desktop_assets.py:282"
+    evidence: '"def test_removed_renderers_are_gone() -> None:" -- tests/test_desktop_assets.py:284'
   - id: R45.4
     text: "the removed renderers are absent and CORE_SHA256 is re-pinned"
     state: passed
     evidence_level: unit
-    evidence: "\"def test_core_still_pinned_and_dialog_section_present() -> None:\" -- tests/test_desktop_assets.py:407"
+    evidence: '"def test_core_still_pinned_and_dialog_section_present() -> None:" -- tests/test_desktop_assets.py:409'
+  - id: R45.5
+    text: "the card dialog renders Activity and Comments as tabs; the Activity count equals len(change_log) and Comments is rendered disabled, unfocusable and without a count"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R45.6
+    text: "a collapsed activity row shows the verb phrase, the field and the date only; no substring of `how` renders until the row is expanded, and the expanded line equals `how` byte for byte"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R45.7
+    text: "an empty `change_log[].at` renders `no date` and an RFC3339 `at` renders a relative time with the raw stamp in the title"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R45.8
+    text: "a fleet tile shows adapter, provider slug and specs, and its cost chip always carries a unit; `cost_per_day` of `?` renders `? /day` with a no-declared-rate tooltip and no bare `?` is rendered"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R45.9
+    text: "the tile specs value is a pure unit conversion or the payload verbatim: `7802 MiB` renders `7.6 GiB`, `8192 MiB` renders `8 GiB`, an unmatched string renders unchanged, and no value is rounded"
+    state: not_run
+    evidence_level: none
+    evidence: ""
 body: |
   ## Notes
 
@@ -41,3 +66,8 @@ body: |
   quoted source line. The record is kept verbatim here so it is not lost; the
   criterion stays `not_run` in david because no test line asserts suite-green.
   - `R45.1`: PR #5 commit e24be4f; merged d433019; 143 passed; UI 181; CI green
+
+  v1.0.2/v1.0.3 (2026-12-04): the dialog history pane became tabbed and the tile gained
+  adapter, slug and specs (issues #15, #16). Stateful controls are deferred by owner
+  ruling: no operation journal exists, so buttons stay state-aware from `observed.state`
+  and never animate.

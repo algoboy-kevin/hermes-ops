@@ -325,7 +325,7 @@ test("test_port_zero_and_empty_strings_omit_their_flags", () => {
 // ------------------------------------------------------------------- notes
 test("test_notes_name_transient_inputs_and_the_state_line_is_honest", () => {
   assert.equal(commandModel.STATE_NOTE,
-    "james v1.2.0 does not report active operations; this panel prepares commands only.")
+    "james does not report active operations; this panel prepares commands only.")
 
   for (const key of ["start", "stop", "destroy"]) {
     const note = build(GMS, key, { how: "x", reason: "y" }).note

@@ -244,16 +244,72 @@ test("test_refresh_title_promises_a_reread_only", () => {
 // ------------------------------------------------- removed renderers are gone
 test("test_the_computed_renderers_are_not_in_the_model", () => {
   // Every model function that computed a fact james no longer emits is deleted, not stubbed.
+  // `relativeTime` is back for a different job (OPS-51, R45.7): it phrases `change_log[].at`,
+  // which james DOES send, from an injected clock — it derives no staleness and no age of an
+  // observation, and nothing on the page reads the wall clock except this call site.
   for (const gone of ["factRows", "mountRows", "logRows", "logFooter", "incarnationText",
     "syncLine", "attentionParts", "untrackedRows", "actionButtons", "refreshTitle",
-    "relativeTime", "money", "ratesText", "loginText", "measured", "ageText",
+    "money", "ratesText", "loginText", "measured", "ageText",
     "BANNER_TEXT", "NEW_INSTANCE", "ADOPT_TOOLTIP", "EMPTY"]) {
     assert.equal(dialogModel[gone], undefined, gone + " must not exist on the model")
   }
   // what is left is the named-field reader set
   assert.deepEqual(Object.keys(dialogModel).sort(), [
-    "DASH", "DECLARED_FIELDS", "NOT_DECLARED", "OBSERVED_FIELDS", "REFRESH_TITLE",
-    "changeRows", "declaredRows", "detailTitle", "findingRows", "isCloseKey",
-    "notesText", "observedRows", "present", "shown", "text", "watchText"
+    "COMMENTS_NOTE", "DASH", "DECLARED_FIELDS", "HISTORY_HELP", "NOT_DECLARED", "NO_DATE",
+    "NO_DATE_TITLE", "OBSERVED_FIELDS", "REFRESH_TITLE", "VERB_LEADS", "VERB_STANDALONE",
+    "activityRows", "changeRows", "declaredRows", "detailTitle", "findingRows", "isCloseKey",
+    "notesText", "observedRows", "present", "relativeTime", "shown", "sourceLine", "text",
+    "verbParts", "watchText"
   ])
+})
+
+test("test_activity_rows_phrase_the_verb_and_the_field", () => {
+  assert.deepEqual(dialogModel.verbParts("observe", "state"), { lead: "observed", field: "state" })
+  assert.deepEqual(dialogModel.verbParts("import-ops", "specs"), { lead: "imported", field: "specs" })
+  assert.deepEqual(dialogModel.verbParts("set", "notes"), { lead: "set", field: "notes" })
+  assert.deepEqual(dialogModel.verbParts("new", "name"), { lead: "created the card", field: "" })
+  assert.deepEqual(dialogModel.verbParts("start", "state"), { lead: "planned start", field: "" })
+  // an unknown verb keeps james' own word: the pane never invents a friendlier verb
+  assert.deepEqual(dialogModel.verbParts("rotate-build", "running_build"),
+    { lead: "rotate-build", field: "running_build" })
+  assert.deepEqual(dialogModel.verbParts("", "state"), { lead: dialogModel.DASH, field: "" })
+})
+
+test("test_relative_time_reads_the_stamp_it_is_given", () => {
+  const now = "2026-12-04T12:00:00Z"
+  assert.deepEqual(dialogModel.relativeTime("", now),
+    { text: "no date", title: dialogModel.NO_DATE_TITLE })
+  assert.equal(dialogModel.relativeTime("2026-12-04T11:59:30Z", now).text, "under a min ago")
+  assert.equal(dialogModel.relativeTime("2026-12-04T11:55:00Z", now).text, "5 min ago")
+  assert.equal(dialogModel.relativeTime("2026-12-04T09:00:00Z", now).text, "3 h ago")
+  assert.equal(dialogModel.relativeTime("2026-12-03T12:00:00Z", now).text, "1 day ago")
+  assert.equal(dialogModel.relativeTime("2026-11-01T12:00:00Z", now).text, "2026-11-01")
+  // the raw stamp is always the tooltip, so a relative phrase never hides the fact
+  assert.equal(dialogModel.relativeTime("2026-12-04T09:00:00Z", now).title, "2026-12-04T09:00:00Z")
+  // a stamp that does not parse, or one in the future, prints as sent — never guessed
+  assert.deepEqual(dialogModel.relativeTime("not a date", now),
+    { text: "not a date", title: "not a date" })
+  assert.deepEqual(dialogModel.relativeTime("2027-01-01T00:00:00Z", now),
+    { text: "2027-01-01T00:00:00Z", title: "2027-01-01T00:00:00Z" })
+})
+
+test("test_activity_rows_carry_the_source_only_for_the_expand", () => {
+  const card = {
+    change_log: [
+      { field: "state", verb: "observe", how: "aws ec2 describe-instances --instance-ids i-080a", at: "" },
+      { field: "size", verb: "import-ops", how: "sqlite3 ops-frozen.db", at: "2026-12-04T11:00:00Z" }
+    ]
+  }
+  const rows = dialogModel.activityRows(card, "2026-12-04T12:00:00Z")
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].lead, "observed")
+  assert.equal(rows[0].fieldText, "state")
+  assert.equal(rows[0].when.text, "no date")
+  assert.equal(rows[1].lead, "imported")
+  assert.equal(rows[1].when.text, "1 h ago")
+  // `how` is never part of the collapsed line; it is only what the expand prints
+  assert.equal(dialogModel.sourceLine(rows[0]),
+    "source: aws ec2 describe-instances --instance-ids i-080a")
+  assert.deepEqual(dialogModel.activityRows({}, "2026-12-04T12:00:00Z"), [])
+  assert.deepEqual(dialogModel.activityRows(null, "2026-12-04T12:00:00Z"), [])
 })
