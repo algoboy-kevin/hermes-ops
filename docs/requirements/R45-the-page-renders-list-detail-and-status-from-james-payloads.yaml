@@ -1,0 +1,43 @@
+id: R45
+title: "The page renders list, detail and status from james payloads without recomputation"
+statement: "When the owner opens the page, the system shall render fleet tiles, status chips, detail fields and findings from `/cards`, `/status`, `/card/{id}`, `/check` and `/doctor` named fields, shall show `?` for unpriced cards and `UNKNOWN` for absent derived rows, and shall omit mounts, incarnations, liveness, untracked and drift."
+rationale: "The page must be legible without becoming a second backend or inventing values."
+priority: must
+phase: "v1.0.0"
+state: in_progress
+state_reason: "Delivered in OPS-41; PR #5 merged d433019; A122-A125 passed"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R45.1
+    text: "make test-ui and the desktop asset pytest are green"
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R45.2
+    text: "every displayed value traces to a named field; no client-side cost or staleness arithmetic"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_page_reads_only_the_james_routes() -> None:\" -- tests/test_desktop_assets.py:289"
+  - id: R45.3
+    text: "`?` and `UNKNOWN` rules are honored and no mount/incarnation/liveness/untracked/drift row is rendered"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_removed_renderers_are_gone() -> None:\" -- tests/test_desktop_assets.py:282"
+  - id: R45.4
+    text: "the removed renderers are absent and CORE_SHA256 is re-pinned"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_core_still_pinned_and_dialog_section_present() -> None:\" -- tests/test_desktop_assets.py:407"
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03). v1.0.0 polish 2026-12-03: card-only page, status table removed; two-pane dialog (OPS-45/OPS-47; PR #12, merged 70e2903).
+  
+  ## Store run record (not line-provable)
+
+  The v1.0.0 criteria recorded their proof as delivery run records rather than a
+  quoted source line. The record is kept verbatim here so it is not lost; the
+  criterion stays `not_run` in david because no test line asserts suite-green.
+  - `R45.1`: PR #5 commit e24be4f; merged d433019; 143 passed; UI 181; CI green

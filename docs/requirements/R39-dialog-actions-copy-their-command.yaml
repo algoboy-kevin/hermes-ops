@@ -1,0 +1,31 @@
+id: R39
+title: "Dialog actions copy their command"
+statement: "When an action button of the card dialog is activated, the system shall copy that card's exact command (sync, check, ssh, tunnel, start plan or stop plan) to the clipboard and make no request, no navigation and no other write, and shall disable a button whose verb the card's state forbids with the reason as its tooltip."
+rationale: "Owner 2026-11-28 intake: dialog actions copy their command."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F12]
+needs: []
+blocked: false
+criteria:
+  - id: R39.1
+    text: "Given the card dialog, when each of its six action buttons is activated, then exactly its command is the one clipboard write with no request and no navigation, and a button whose verb the state forbids is disabled with its reason."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R39.2
+    text: "Given the running app, when the owner activates each action button of a card, then the pasted command is the right one for that card (owner approval in the running app)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R39.1` was `passed` citing: "check(clipboardWrites.length === before + 1 && clipboardWrites[before] === model.command," -- tests/ui/esm-render.mjs:1684
+  - `R39.2` was `passed` citing: owner acceptance 2026-11-29 (card OPS-23): copy buttons on gms-storage1-fit pasted the right command per button; installed f9cea99, desktop/plugin.js identical to 771a2a9

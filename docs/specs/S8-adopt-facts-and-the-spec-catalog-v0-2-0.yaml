@@ -1,0 +1,33 @@
+id: S8
+title: "Adopt facts and the spec catalog (v0.2.0)"
+summary: "What adopt and sync record from the cloud, and the spec catalog (size name to CPU, memory, price) that fills the rest and creates draft cards."
+state: superseded
+superseded_by: S9
+requirements: [R40, R41]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S8 Adopt facts and the spec catalog (v0.2.0)
+
+  Written 2026-11-29 from the owner's first real acceptance (adopt of gms-storage1-fit, i-080a2beab250eb953) and his ruling "add it to 0.2.0". Amends S3 sections 3-4 (adopt) and the rate rules. PM defaults are marked DEFAULT: the owner may overrule any.
+
+  ## 1. What the cloud already returns (R40, OPS-29)
+  `aws ec2 describe-instances` returns, for every listed instance: `PublicIpAddress`, `LaunchTime`, `CpuOptions` (CoreCount x ThreadsPerCore), `KeyName`, `Tags` (Name, Purpose), `InstanceType`. In v0.2.0:
+  - sync and adopt OBSERVE (class observed, `how` = the describe command): `address` (public IP when the instance has one, else the private one), `launched_at` (= LaunchTime), `cpu_count` (cores x threads); the NEW incarnation's start time is the cloud's LaunchTime, not the time of the adoption;
+  - adopt PROPOSES, never writes silently: `purpose` from the Purpose tag (else the Name tag), `key_pointer` from KeyName. The dry run lists them; plain `adopt` writes them as DECLARED facts with a log note "proposed from the cloud: <tag>" (the owner can `set` over them). An empty tag proposes nothing.
+  - DigitalOcean: the droplet's `networks`, `created_at`, `vcpus`, `memory`, `disk` fill the same observed fields (cpu_count, ram_mb, storage_gb, launched_at, address).
+  - RAM and disk of an EC2 instance are NOT returned by describe-instances and the IAM user may not call DescribeInstanceTypes/DescribeVolumes: they come from the catalog (section 2) or `check`. A missing right is never an error of adopt.
+
+  ## 2. The spec catalog (R41, OPS-30)
+  A catalog maps a SPEC NAME (the provider's size slug, e.g. `t4g.large`, `s-2vcpu-4gb`) to its facts.
+  - Entry: `{spec, provider, arch, vcpu, ram_mb, disk_gb?, prices: {REGION: {day, hour?, source, date}}}`.
+  - DEFAULT storage: a seed file shipped in the repo (`catalog/specs.json`: only facts that are certain, i.e. the `t4g` family's vCPU and RAM, NO prices) and a local file `<HERMES_HOME>/ops/catalog.json` the verbs write; the local file wins per spec+region. The plugin never invents a price: a missing price stays empty and the rate stays `?`.
+  - Verbs (all under `hermes ops catalog`): `list [--provider P]`, `show SPEC`, `set-price SPEC REGION --hour USD [--source TEXT]` (writes `day = hour * 24`, source required, date = today), `refresh --provider digitalocean` (reads `doctl compute size list --output json` through spawn: slug, vcpus, memory, price_hourly per region; writes entries with source `doctl size list`; read-only on the cloud). AWS prices are entered by `set-price` with the source quoted (the AWS price list URL or the console): fetching the AWS price list is NOT in v0.2.0 (needs a large download or pricing:GetProducts).
+  - Use in adopt and sync: when a card's `size_slug` names a catalog spec, fill `cpu_count`, `ram_mb` (observed, `how` = `catalog:<date>`) unless the cloud or `check` already observed them, and fill `running_rate`/`stopped_rate` ($/day) with `rate_source` = `catalog:<date>` ONLY when the card has no rate yet and the catalog has a price for the card's region. An owner's explicit `set` of a rate is never overwritten (rate fields are declared).
+  - DEFAULT stopped rate: the catalog carries no EBS price (DescribeVolumes is denied); `stopped_rate` stays empty unless `set-price ... --stopped-day USD` was given.
+  - `hermes ops add NAME --spec SPEC --account A --region R [--purpose ...]` creates a DRAFT card (state drafted): `type` from the spec's provider (ec2 | droplet), `size_slug`, `cpu_count`, `ram_mb`, the rates when priced. An unknown spec refuses: `unknown spec 'x'; try: hermes ops catalog list`.
+  - Aliases (the owner's own names, e.g. `storage1-fit` = t4g.large + 8 GiB) are NOT in v0.2.0.
+
+  ## 3. Acceptance (criteria in the store: A102 ...)
+  Each is a named unit test on stub providers and a throwaway store; no cloud is called; the owner's live check is part of OPS-23.

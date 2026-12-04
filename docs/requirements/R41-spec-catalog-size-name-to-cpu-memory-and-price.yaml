@@ -1,0 +1,42 @@
+id: R41
+title: "Spec catalog: size name to CPU, memory and price"
+statement: "When a card's size is a name in the spec catalog, the system shall fill CPU count, memory and the running and stopped rates from that entry (source and date recorded), and shall create a draft card from a catalog entry with one command, so the agent never types them."
+rationale: "Owner 2026-11-29: a catalog of spec names so the next deploy starts as a draft and the agent does not update location, memory, CPU or price by hand."
+priority: should
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F13]
+needs: []
+blocked: false
+criteria:
+  - id: R41.1
+    text: "Given a catalog entry priced for the card's region, when a card of that size is adopted, then cpu_count, ram_mb and running_rate come from the catalog with rate_source catalog and the catalog date in the log, a rate the owner set is never overwritten and a missing price leaves the rate empty."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R41.2
+    text: "Given a spec name, when add NAME --spec SPEC runs, then a drafted card is created with type, size, cpu_count, ram_mb and the rates from the catalog, and an unknown spec is refused with a try: clause."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R41.3
+    text: "Given catalog set-price and catalog refresh --provider digitalocean against a stub doctl, when they run, then entries carry source and date, the local file wins over the seed, and nothing is written to the cloud."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R41.4
+    text: "Given the real accounts, when the owner re-reads the gms-storage1-fit card and adopts a new instance, then address, CPU, memory, purpose and rates are right without anyone typing them (owner approval in the real account)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R41.1` was `passed` citing: "assert "missing  purpose" in out and "missing  running_rate" not in out" -- tests/test_catalog.py:493
+  - `R41.2` was `passed` citing: "assert (card["size_slug"], card["cpu_count"], card["ram_mb"]) == (" -- tests/test_catalog.py:401
+  - `R41.3` was `passed` citing: "assert got["prices"]["*"] == {"hour": 0.1, "day": 2.4," -- tests/test_catalog.py:312

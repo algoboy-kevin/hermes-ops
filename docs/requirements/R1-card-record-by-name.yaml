@@ -1,0 +1,43 @@
+id: R1
+title: "Card record by name"
+statement: "When the owner or the agent adds a card, the system shall store it under a unique lowercase hyphenated name with its type (ec2 or droplet), account, region, purpose and optional markdown notes, create it in state drafted, and address it by that name in every verb."
+rationale: "Owner: track current instances in one place; one plugin, one user, one board, no id per board."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R1.1
+    text: "Given an empty store, when a card named gms-recorder is added twice, then the second add is refused as a duplicate name and exactly one card exists."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R1.2
+    text: "Given any verb of the CLI, when its arguments are read, then no verb takes a project, board or numeric id argument."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R1.3
+    text: "Given a valid add, when it succeeds, then the card state is drafted and one change_log row per written field with kind add exists."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R1.4
+    text: "Given a card whose notes were set with set --notes, when show and the API read it, then the notes text is returned unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R1.1` was `passed` citing: "assert excinfo.value.rule == "duplicate"" -- tests/test_store.py:205
+  - `R1.2` was `passed` citing: "assert not dests & forbidden, dests & forbidden" -- tests/test_cli.py:528
+  - `R1.3` was `passed` citing: "assert all(row["kind"] == "add" for row in log)" -- tests/test_store.py:193
+  - `R1.4` was `passed` citing: "assert response.json()["card"]["notes"] == NOTES" -- tests/test_criteria_api.py:54

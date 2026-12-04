@@ -1,0 +1,25 @@
+id: R8
+title: "Denied calls are unknown, not absent"
+statement: "When a provider call is denied or fails, the system shall report that call as UNKNOWN by name and shall not treat the missing data as proof that an instance does not exist."
+rationale: "The profile kevin is denied DescribeVolumes and DescribeInstanceTypes; the default profile is restricted; a wrong-region NotFound looks like a deleted box."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F2]
+needs: []
+blocked: false
+criteria:
+  - id: R8.1
+    text: "Given a stub that denies one call, when sync runs, then the output names that call as UNKNOWN and no card is moved to destroyed because of it."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R8.1` was `passed` citing: "assert store.get_card(con, "us-card")["state"] == "running"" -- tests/test_cli_sync.py:437

@@ -1,0 +1,41 @@
+id: R43
+title: "The page API exposes only GET routes that pass james envelopes through"
+statement: "When the desktop page requests data, the system shall serve exactly seven GET routes (`/info`, `/cards`, `/card/{id}`, `/status`, `/check`, `/sync`, `/doctor`) returning named james fields verbatim, shall reject every non-GET method with 405, and shall perform no server-side recomputation or store access."
+rationale: "The plugin owns no machine fact; every displayed value must trace to a james envelope field."
+priority: must
+phase: "v1.0.0"
+state: done
+state_reason: "Delivered in OPS-40; PR #4 merged a437331; A113-A117 passed"
+features: [F14]
+needs: []
+blocked: false
+criteria:
+  - id: R43.1
+    text: "route inventory is exactly seven GET routes; every non-GET method returns 405"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_route_inventory_is_exactly_the_seven_get_routes(api_module):\" -- tests/test_dashboard_james.py:322"
+  - id: R43.2
+    text: "every response field traces to a named james field; `?` and `UNKNOWN` are preserved"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_the_named_field_lists_are_the_james_register(api_module):\" -- tests/test_dashboard_james.py:335"
+  - id: R43.3
+    text: "/info reads plugin version from plugin.yaml and reports james version verbatim"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_info_reports_the_plugin_version_and_james_own_envelope(client):\" -- tests/test_dashboard_james.py:383"
+  - id: R43.4
+    text: "card id is validated before argv and unknown ids surface unresolved_ref as a 404-like state"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_card_route_refuses_a_non_id_before_any_argv(client, fake, card_id):\" -- tests/test_dashboard_james.py:410"
+  - id: R43.5
+    text: "fixtures are generated from fake james, not hand-shaped"
+    state: passed
+    evidence_level: unit
+    evidence: "\"def test_ui_fixtures_match_what_the_api_returns(monkeypatch, tmp_path: Path) -> None:\" -- tests/test_ui_fixtures.py:106"
+body: |
+  ## Notes
+
+  Recorded from the OPS-37 architecture round (2026-12-03).

@@ -1,0 +1,37 @@
+id: R7
+title: "Apply exactly the proposal that was read; declared fields are safe"
+statement: "When sync --apply is given a proposal id and the cloud still produces that same proposal, the system shall write the observed fields of exactly that proposal and never overwrite a declared field; when the cloud has changed since, it shall write nothing, print the new proposal and exit 1."
+rationale: "D1: cloud wins for facts, the owner wins for labels."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F2]
+needs: []
+blocked: false
+criteria:
+  - id: R7.1
+    text: "Given a card recorded running whose stub cloud state is stopped, when sync runs, then drift is reported with both values."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R7.2
+    text: "Given a card with a declared purpose, when sync --apply runs, then purpose is unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R7.3
+    text: "Given a proposal id and a stub cloud that changed afterwards, when sync --apply ID runs, then nothing is written, the new proposal is printed and the exit code is 1."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R7.1` was `passed` citing: "assert "drift  box-one  state: card running, cloud stopped" in out" -- tests/test_cli_sync.py:112
+  - `R7.2` was `passed` citing: ""running", "do not touch", "2.2.2.2"," -- tests/test_cli_sync.py:151
+  - `R7.3` was `passed` citing: "assert rc == 1 and out.startswith("sync proposal ")" -- tests/test_cli_sync.py:180

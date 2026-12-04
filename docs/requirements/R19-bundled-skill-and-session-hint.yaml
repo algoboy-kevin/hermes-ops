@@ -1,0 +1,37 @@
+id: R19
+title: "Bundled skill and session hint"
+statement: "The plugin shall bundle a skill using-ops that tells the agent to update the card after any start, stop, deploy, address change or check it performs, using set for declared fields and observe with a truthful how-text for facts, and shall show a one-line session hint naming the skill only when the store file exists and holds a card that is not destroyed."
+rationale: "The agent is the only writer, so the plugin must tell it when to write."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F9]
+needs: []
+blocked: false
+criteria:
+  - id: R19.1
+    text: "Given the plugin source, when its skill is registered, then the skill file exists and its description is under 60 characters."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R19.2
+    text: "Given no store file, when the hint is rendered, then it is empty and no file is created."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R19.3
+    text: "Given a store with one running card, when the hint is rendered, then it names using-ops and the live card count, and the store is not migrated or written."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); added in the 2026-11-27 re-scope | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R19.1` was `passed` citing: "assert description == "Use when you start, stop or find a cloud machine."" -- tests/test_guidance.py:108
+  - `R19.2` was `passed` citing: "assert not (home / "ops").exists()" -- tests/test_guidance.py:181
+  - `R19.3` was `passed` citing: "assert "ops:using-ops" in text" -- tests/test_guidance.py:188

@@ -1,0 +1,43 @@
+id: R15
+title: "start and stop are guarded by a plan id"
+statement: "When start or stop is invoked without --yes, the system shall re-read the live state, print provider, account, region, provider id, name, current state and the billing effect, store a plan and print its plan id, and change nothing; with --yes the system shall act only when given that unexpired plan id for the same verb and card and a fresh live read still matches the plan, and shall refuse when the live state contradicts the registry."
+rationale: "D4: start and stop with guards in v0.1.0; both are billed and visible to the owner."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F7]
+needs: []
+blocked: false
+criteria:
+  - id: R15.1
+    text: "Given a running card, when stop is invoked without --yes, then the stub provider receives no stop call and the plan with its plan id is printed."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R15.2
+    text: "Given a registry that says running and a live state of stopped, when stop --yes --plan ID is invoked, then it is refused as drift."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R15.3
+    text: "Given a plan id from a dry run, when stop --yes is invoked without --plan or with the plan of another card, then it exits 1 and the stub receives no stop call."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R15.4
+    text: "Given a plan older than 15 minutes, when --yes --plan ID is invoked, then it is refused and a new plan is requested."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R15.1` was `passed` citing: "assert stub.calls == [("describe", "kevin", "eu-west-1", "i-1")]" -- tests/test_cli_lifecycle.py:118
+  - `R15.2` was `passed` citing: ""refused: box-one is recorded running but the provider reports stopped;"" -- tests/test_cli_lifecycle.py:213
+  - `R15.3` was `passed` citing: "assert err.strip() == "refused: --yes needs --plan ID; try: hermes ops stop box-one"" -- tests/test_cli_lifecycle.py:230
+  - `R15.4` was `passed` citing: ""refused: plan %s expired at %s; try: hermes ops stop box-one" % (pid, EXPIRY)" -- tests/test_cli_lifecycle.py:281

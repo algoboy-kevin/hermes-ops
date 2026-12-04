@@ -1,0 +1,43 @@
+id: R23
+title: "Card dialog: content and activity left, metadata right"
+statement: "When a card tile is clicked, the system shall open a centred dialog with the card name as title, the markdown notes, the mounts and the card's change log on the left, and a bordered metadata rail on the right (state, type, account, region, size, CPU, RAM, storage, address, route, login, key pointer, keep, rates, current $/day, last observed with its how-text, incarnations, and the command that edits the card), closable by Escape, the close button or the backdrop."
+rationale: "Owner: the card modal like the hermes product document modal: title, content, logs and activity on the left, metadata on the right."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F10]
+needs: []
+blocked: false
+criteria:
+  - id: R23.1
+    text: "Given each fixture card (running, stopped, drafted, destroyed, never observed, no rate, mismatch, no notes, no activity), when its tile is clicked, then the dialog opens with the name as title and the left and right sections present."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R23.2
+    text: "Given a detail request that never resolves, when a tile is clicked, then the dialog shows its shell with a loader and does not throw; given a failed request it shows an error state with the restart hint."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R23.3
+    text: "Given an open dialog, when Escape, the close button or the backdrop is activated, then the dialog closes."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R23.4
+    text: "Given the running app, when the owner opens a card, then the layout matches the hermes product document dialog with metadata on the right (owner approval in the running app)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, UI design round: page like hermes product, card modal, reserved disabled v0.2.0 buttons) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R23.1` was `passed` citing: Owner acceptance (card dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R23.2` was `passed` citing: Owner acceptance (card dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R23.3` was `passed` citing: Owner acceptance (card dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R23.4` was `passed` citing: Owner acceptance (card dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.

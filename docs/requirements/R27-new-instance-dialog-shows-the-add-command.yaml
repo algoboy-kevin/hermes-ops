@@ -1,0 +1,37 @@
+id: R27
+title: "New instance dialog shows the add command"
+statement: "When the owner activates New instance on the Ops page, the system shall open a dialog that states the page does not create cards and shows the hermes ops add command template with a Copy control; the dialog shall make no request and write nothing but the one clipboard copy on Copy, and Escape, the close button and a backdrop click shall close it."
+rationale: "Owner 2026-11-27: add a blue New instance button like the kanban board's New task; the page stays read-only (R25), so the button teaches the command instead of creating."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F10]
+needs: []
+blocked: false
+criteria:
+  - id: R27.1
+    text: "Given the page, when New instance is activated, then a dialog opens that states the page does not create cards and shows the hermes ops add template, and the walk records zero requests."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R27.2
+    text: "Given the New instance dialog, when Copy is activated, then the template is the one text written to the clipboard, and Escape, the close button and a backdrop click each close the dialog."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R27.3
+    text: "Given the running app after make sync and a restart, when the owner opens Ops, then the cost note is readable, the version chip follows the title, and the blue New instance button with Refresh to its left sits at the right of the Cards row (owner approval in the running app)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, review of the installed page: New instance button, answered 'opens a small dialog with the hermes ops add command template and Copy') | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R27.1` was `passed` citing: Owner acceptance (New instance dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R27.2` was `passed` citing: Owner acceptance (New instance dialog) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R27.3` was `passed` citing: Owner acceptance (header, cards row and banner) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.

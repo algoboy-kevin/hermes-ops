@@ -1,0 +1,31 @@
+id: R13
+title: "Last observed stamp and stale mark"
+statement: "When observe succeeds, the system shall stamp last_observed_at and keep the how-text, shall show both in show and the age in list, and shall mark a card stale when last_observed_at is older than the stale threshold (24 hours by default, overridable by --stale-hours) or missing."
+rationale: "Owner: last time it was checked; cloud sight and an ssh check answer different questions."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F8]
+needs: []
+blocked: false
+criteria:
+  - id: R13.1
+    text: "Given a card last observed 30 hours ago, when list runs with the default threshold, then the card is marked STALE."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R13.2
+    text: "Given a card that was never observed, when list runs, then it shows never and STALE."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R13.1` was `passed` citing: "A26: 30 h without an observation is STALE under the default 24 h threshold." -- tests/test_criteria_gaps.py:102
+  - `R13.2` was `passed` citing: "assert "$0.00/day" in draft and "never STALE" in draft" -- tests/test_cli.py:347

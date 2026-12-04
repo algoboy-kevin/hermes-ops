@@ -1,0 +1,31 @@
+id: R12
+title: "Mounts, build tags and mismatches"
+statement: "The system shall keep zero or more mounts per card, each with product, build tag, source (observed or declared) and seen time, let observe write observed mounts and set write declared mounts, and flag a mismatch when the observed and the declared tag of one product differ."
+rationale: "D2: probed first, declared fallback, mismatch flagged, one box may mount several products."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F1]
+needs: []
+blocked: false
+criteria:
+  - id: R12.1
+    text: "Given a declared tag 82ddc55 and an observed tag 9f3a1c2 for one product, when show and list run, then both flag mismatch with both tags."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R12.2
+    text: "Given two products on one card, when show runs, then both mounts are listed."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R12.1` was `passed` citing: "assert "observed=82ddc55" in mount_rows[0] and "declared=9f3a1c2" in mount_rows[0]" -- tests/test_cli.py:421
+  - `R12.2` was `passed` citing: "assert "gms" in block and "go-mm-driver" in block" -- tests/test_criteria_gaps.py:97

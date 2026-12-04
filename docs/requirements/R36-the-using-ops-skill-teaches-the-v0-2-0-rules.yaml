@@ -1,0 +1,25 @@
+id: R36
+title: "The using-ops skill teaches the v0.2.0 rules"
+statement: "The bundled using-ops skill shall state the v0.2.0 rules: read before writing, never type an observed field that sync or check can read, apply the proposal id that was read, plan then wait for the owner then act, check the sync age first, never put a secret in a run command, treat UNKNOWN as not gone, and report what was not verified."
+rationale: "Owner 2026-11-28 intake: the using-ops skill teaches the v0.2.0 rules."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F11]
+needs: []
+blocked: false
+criteria:
+  - id: R36.1
+    text: "Given the bundled using-ops skill, when it is read, then it holds the v0.2.0 rules and its description is under 60 characters."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R36.1` was `passed` citing: "assert "## v0.2.0 rules" in text" -- tests/test_guidance.py:440

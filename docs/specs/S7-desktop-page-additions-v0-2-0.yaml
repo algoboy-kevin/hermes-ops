@@ -1,0 +1,45 @@
+id: S7
+title: "Desktop page additions (v0.2.0)"
+summary: "Payload additions, banner and tile additions, the untracked list and the copy-command dialog actions; amends S5."
+state: superseded
+superseded_by: S9
+requirements: [R38, R39]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S7 Desktop page additions (v0.2.0)
+
+  Written 2026-11-28 by the v0.2.0 intake (OPS-19). It amends S5; where the two differ, S7 wins for v0.2.0. The owner's ruling is that the page stays READ-ONLY (a plan is approved in chat, never on the page), so every addition below is a GET or a clipboard copy.
+
+  ## 1. Payload additions (R38)
+
+  Built in OPS-22 (`dashboard/plugin_api.py`; the shapes below are what the tests pin). No cloud call, no new route, no write.
+
+  `GET /cards` gains, from the S3 tables (four extra statements, never one per card):
+
+  - `summary.sync`: `null` before the first sync, else `{last_sync_at, age_s, stale, accounts:[{account, region, at}]}` (`stale` = older than 24 h);
+  - `summary.untracked`: the count; `summary.drifted`: the number of cards with at least one drift row; top-level `untracked`: `[{provider_id, provider, account, region, size, state, dollars_per_day}]`;
+  - per card: `drift` (null or `{field, cloud_value, card_value, count}`: the first drift row by field, `count` = the card's drift rows), `liveness` (`alive` when the stored verdict is ok, `dead` when down, else `unknown`) and `checked_at` (the newest `check` log row, else null).
+
+  `GET /cards/{name}` gains `liveness` (`{state, process_alive, newest_file_age_s, watch_free_gb, uptime_s, checked_at}`), `drift` (every row `{field, cloud_value, card_value, seen_at}`), `commands` (`{sync, check, ssh, tunnel, start_plan, stop_plan}`, each an exact CLI string or null when the card's state forbids the verb; `sync` is always offered) and `unavailable` (`{command_key: "NAME is STATE; VERB needs STATE"}` for each null command, for the button's tooltip).
+
+  ## 2. Page behaviour (R38)
+
+  - Notes banner: after the cost line, `last sync 3h ago` (amber when older than 24 h, or `never synced` with the command), `N untracked` when above zero, `N drifted` when above zero.
+  - Tiles: a DRIFT chip next to MISMATCH; a muted `unreachable` or `dead` mark when liveness says so (`unknown` shows nothing).
+  - A section or filter option `Untracked (N)`: a quiet list of the untracked instances with their estimated $/day and the `hermes ops adopt <id> <name>` command per row (Copy button).
+  - The status filter menu gains `Drift only`.
+  - The Refresh icon still only re-reads; its tooltip no longer promises cloud syncing: it says the cards are re-read and shows the last sync age.
+
+  ## 3. Dialog actions become copy-command buttons (R39)
+
+  The six disabled buttons of v0.1.0 (R24) stop being reserved. In v0.2.0 each is a button that copies one exact command from `commands` to the clipboard and shows the check icon, with no request and no navigation: Sync (`sync --account .. --region ..`), Check, SSH, Tunnel (prints with `--print` so a paste does not hang), Start and Stop (the dry-run command that returns a plan id). A command whose verb the card's state forbids (ssh on a stopped card) is shown disabled with the reason as its tooltip. The page never runs a command and never approves a plan. Copy is the only clipboard write, through the one shared function (a test pins this).
+
+  ## 4. Rules carried from S5
+
+  Layout-critical styles inline, SDK names verified, one self-contained file, the pure logic in the `core` section (re-pinned in its own commit with the reason), no timers, no storage, a GET-only walk. The version chip reads the plugin version.
+
+  ## 5. Evidence plan
+
+  Node tests for the new core functions (age wording, chip rules, command availability), fixtures regenerated from the real API over a store seeded through the store functions, the stub-render smoke extended (banner lines, DRIFT chip, untracked list, copy buttons, the zero-request walk), mutation checks by the parent, and the owner's acceptance in the running app with demo cards (staging).

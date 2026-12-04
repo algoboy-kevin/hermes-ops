@@ -1,0 +1,31 @@
+id: R32
+title: "run is logged and a card can forbid it"
+statement: "When run is invoked for a running card, the system shall execute the command, write a change_log row of kind run with the actor and the command text and return the exit code; when the card's allow_run field is no, the system shall refuse naming that field, make no connection and write no row."
+rationale: "Owner 2026-11-28 intake: run is logged and a card can forbid it."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F6]
+needs: []
+blocked: false
+criteria:
+  - id: R32.1
+    text: "Given a running card, when run NAME -- CMD executes, then a change_log row of kind run holds the command and the actor and the exit code is returned."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R32.2
+    text: "Given a card whose allow_run is no, when run is invoked, then it exits 1 naming allow_run, makes no connection and writes no log row."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R32.1` was `passed` citing: "assert (rows[0]["new"], rows[0]["field"], rows[0]["actor"]) == ("nproc", "run", "agent")" -- tests/test_cli_access.py:198
+  - `R32.2` was `passed` citing: "assert err == "refused: %s has allow_run=no; try: hermes ops set %s allow_run=yes\n" % (" -- tests/test_cli_access.py:166

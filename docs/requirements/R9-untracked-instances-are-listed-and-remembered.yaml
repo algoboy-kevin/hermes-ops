@@ -1,0 +1,31 @@
+id: R9
+title: "Untracked instances are listed and remembered"
+statement: "When sync finds a cloud instance whose provider id matches no registry incarnation, the system shall list it as untracked with provider, account, region, size, state and its $/day estimate and store that list, and shall not add, change or stop it."
+rationale: "Owner scope ruling: untracked detection is in v0.1.0; a forgotten running box is what costs money."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F3]
+needs: []
+blocked: false
+criteria:
+  - id: R9.1
+    text: "Given a stub cloud with three instances and a registry knowing two, when sync runs, then exactly one is listed untracked and the registry is unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R9.2
+    text: "Given a destroyed or terminated cloud instance with no record, when sync runs, then it is not listed as a running untracked card."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R9.1` was `passed` citing: "assert len(untracked) == 1 and " i-3 " in untracked[0]" -- tests/test_cli_sync.py:454
+  - `R9.2` was `passed` citing: "assert "i-5" not in out and "untracked" not in out" -- tests/test_cli_sync.py:467

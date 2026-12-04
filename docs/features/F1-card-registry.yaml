@@ -1,0 +1,19 @@
+id: F1
+title: "Card registry"
+layer: "foundation"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S1, S1, S1, S1, S1, S1]
+requirements: [R1, R3, R4, R5, R12, R21]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  The SQLite store of cards: one card per machine, incarnations, mounts, declared rates and key pointer, versioned migrations. Boundary: facts and pointers only, never credentials or key material; no cloud calls.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

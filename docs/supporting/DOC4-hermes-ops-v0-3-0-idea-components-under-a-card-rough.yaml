@@ -1,0 +1,37 @@
+id: DOC4
+title: "hermes-ops v0.3.0 idea: components under a card (rough)"
+kind: "design"
+summary: "Rough idea (owner, 2026-11-28, not ruled, no records yet): config files, env files and secrets, access keys as components under a card; pointers and hashes only, never values. Revisit when v0.3.0 is opened; v0.2.0 comes first."
+state: superseded
+superseded_by: DOC5
+links: []
+body: |
+  # hermes-ops v0.3.0 idea: components under a card (ROUGH, not ruled)
+
+  Origin: a rough idea from the owner, 2026-11-28, during the v0.2.0 intake (OPS-19). It is a note, not a plan: no requirement, feature or phase exists for it, and v0.2.0 is finished first. It is revisited when v0.3.0 is opened.
+
+  ## The idea
+
+  A card stays the machine. In v0.3.0 the things around the machine become components that hang under the card, each with a kind, a name and the declared-versus-observed split the card fields already use, so a mismatch shows the way the build-tag mismatch does today.
+
+  ## The three components the owner picked for v0.3.0
+
+  1. **Config files** (yaml and the like): path, a hash or modified time to detect drift, which service reads it, optional pointer to the repo path it is deployed from. Never the file contents when it can hold a credential.
+  2. **Env files and secrets**: for an env file, the path and the variable NAMES plus a hash; for a secret, a reference (name, where it lives, which service uses it, last rotated), and the secret value itself only if the secrets ruling below allows it. The mainnet agent key of the mm-driver is the motivating example.
+  3. **Access keys**: the SSH key pointer already on the card becomes a component (path or name, fingerprint, file mode, the cloud key pair it matches, authorized_keys on the host, host key, login user, tailnet name), plus API profile or token references.
+
+  ## Rule carried from v0.1.0, and what the owner changed
+
+  The v0.1.0 and v0.2.0 rule: the store keeps pointers, names, fingerprints and hashes, never secret values (criterion A9 proves it for the key pointer).
+
+  Owner clarification, 2026-11-28: the later job is **managing config and storing secrets**, so v0.3.0 is expected to hold secrets, not only point at them. That reverses the rule for v0.3.0 and needs a ruling on where they live before any value is written (the plugin's own store, the vault Hermes already uses for logins, or the cloud's secret service). Until that ruling, nothing here stores a value.
+
+  ## Not chosen for v0.3.0 (listed in the intake, parked)
+
+  Services and deployments detail (systemd units, containers, ports, deploy method), data and backups (directories, volumes, snapshots, retention, growth), network (IPs, security groups, DNS, VPN exit), scheduled work (cron, timers, log rotation), cost and lifecycle (billing tags, destroy-by date). The owner leans to finishing v0.2.0 first; these stay parked until a release is opened for them.
+
+  ## Open questions for when it is opened
+
+  - Is a component a new table under the card, or are some of them (keys) promoted into the existing card fields?
+  - How does the check probe of v0.2.0 observe a config or env file without reading its contents (hash only)?
+  - Where do secret references point (a password manager, a file under `~/.hermes`, the cloud secret store)?

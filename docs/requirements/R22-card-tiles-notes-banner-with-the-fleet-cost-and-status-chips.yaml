@@ -1,0 +1,61 @@
+id: R22
+title: "Card tiles, notes banner with the fleet cost, and status chips"
+statement: "When the Ops page opens, the system shall show every card of the store as a tile (name, state chip, type chip, keep pin, purpose line, $/day, mounts, observed age), status chips All plus one per state with counts, a notes banner that says the agent runs the cards and holds the fleet $/day estimate with the unpriced and stale counts (hidden for the open session by a Got it link), a header band with the title, the plugin version and the reserved Sync all, a Refresh control next to the New instance button, and an empty state naming the hermes ops add command when no card exists."
+rationale: "Owner: see what is running across all places, in the same design as the hermes product page."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F10]
+needs: []
+blocked: false
+criteria:
+  - id: R22.1
+    text: "Given fixture cards in every state, when the page renders, then one tile per card shows name, state and type, and the status chip counts sum to the All count."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.2
+    text: "Given a never-observed card, a card with no rate and a card with a mismatch, when the tiles render, then they show never and STALE, ?, and a MISMATCH chip."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.3
+    text: "Given an empty payload, when the page renders, then it shows the empty state containing hermes ops add and no tile."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.4
+    text: "Given the running app after make sync and a restart, when the owner opens Ops, then the tiles match what hermes ops list prints (owner approval in the running app)."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.5
+    text: "Given a loaded payload with unpriced and stale cards, when the page renders, then a notes banner containing \"You don't run the cards\" shows the fleet $/day estimate with the unpriced and stale counts, the header band holds no fleet text, and activating Got it hides the banner for the open session without any request."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.6
+    text: "Given the page header band, when it renders, then it shows the title Ops followed by one chip with the plugin version and nothing else: no Sync all and no v0.2.0 badge."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R22.7
+    text: "Given the Cards tab row, when it renders, then the Refresh button is immediately left of the New instance button, both at the right end of the row."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, UI design round: page like hermes product, card modal, reserved disabled v0.2.0 buttons) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R22.1` was `passed` citing: Owner acceptance (tiles and chips) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.2` was `passed` citing: Owner acceptance (tiles and chips) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.3` was `passed` citing: Owner acceptance (tiles and chips) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.4` was `passed` citing: Owner acceptance (tiles and chips) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.5` was `passed` citing: Owner acceptance (header, cards row and banner) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.6` was `passed` citing: Owner acceptance (header, cards row and banner) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.
+  - `R22.7` was `passed` citing: Owner acceptance (header, cards row and banner) in the running app after make sync and an app restart, 2026-11-27: answered Accept on the OPS-16 form, with five demo cards seeded in the real store.

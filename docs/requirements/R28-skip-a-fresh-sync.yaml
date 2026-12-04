@@ -1,0 +1,31 @@
+id: R28
+title: "Skip a fresh sync"
+statement: "When sync runs with --max-age and the last successful sync of the same scope is younger, the system shall make no provider call, say how fresh the data is and exit 0; every sync shall record per account and region the time, the proposal id and the number of calls and denied calls."
+rationale: "Owner 2026-11-28 intake: skip a fresh sync."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F2]
+needs: []
+blocked: false
+criteria:
+  - id: R28.1
+    text: "Given a sync made 3 minutes ago, when sync --max-age 5m runs, then it prints that the data is fresh, makes no provider call and exits 0."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R28.2
+    text: "Given an account synced in two regions, when the sync completes, then each account and region has a sync_run row with the time, the proposal id and the numbers of calls and denied calls."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R28.1` was `passed` citing: "assert out.strip() == "fresh (3m ago), nothing to do"" -- tests/test_cli_sync.py:210
+  - `R28.2` was `passed` citing: "("kevin", "eu-west-1", NOW, pid, 2, 0)," -- tests/test_cli_sync.py:269

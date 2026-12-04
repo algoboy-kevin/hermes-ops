@@ -1,0 +1,31 @@
+id: R31
+title: "Liveness comes from the process and the files"
+statement: "When check runs on a card with a declared watch process and watch path, the system shall record whether the process is alive, the age of the newest file under the path and the free space there, shall report liveness as unknown for a card without them, and shall never take a log tail as evidence of life."
+rationale: "Owner 2026-11-28 intake: liveness comes from the process and the files."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F5]
+needs: []
+blocked: false
+criteria:
+  - id: R31.1
+    text: "Given a card with a watch process and watch path, when check runs against a stub host, then process alive and the newest file age are stored, and a card without them reports liveness unknown."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R31.2
+    text: "Given a stub host whose log file is old but whose process is absent, when check runs, then the liveness is not ok."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R31.1` was `passed` citing: "assert lines[-1] == "liveness: ok (process true, newest file 120s ago, free 26GB)"" -- tests/test_cli_check.py:186
+  - `R31.2` was `passed` citing: "assert "liveness: down (process false, newest file 330000s ago, free 26GB)" in out" -- tests/test_cli_check.py:297

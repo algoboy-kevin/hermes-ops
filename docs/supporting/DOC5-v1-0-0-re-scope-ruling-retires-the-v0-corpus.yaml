@@ -1,0 +1,29 @@
+id: DOC5
+title: "v1.0.0 re-scope ruling: the v0.1/v0.2 corpus is historical"
+kind: "decision"
+summary: "The ruling that retired the private store, the CLI verbs and the agent surface, and made hermes-ops a read-only viewer over james."
+state: current
+links: [R42, R44]
+body: |
+  ## Ruling
+
+  The v1.0.0 PRD (DOC1, §3) rules the v0.1 and v0.2 corpus historical:
+
+  > The legacy v0.1/v0.2 requirements that describe the agent user are historical. They are not
+  > carried into the UI-only product by this document.
+
+  The code that corpus described was deleted in two merged waves: OPS-40 (`a437331`, "seven GET
+  routes over james envelopes, retire the backend modules") and OPS-41 (`d433019`, "list and
+  detail rendering on james payloads, computed renderers deleted").
+
+  ## What this document is for
+
+  It is the addressable item the retired documents point at. DOC2 (v0.1.0 release notes), DOC3
+  (v0.2.0 notes, never released) and DOC4 (the v0.3.0 idea) are `superseded` by this ruling; the
+  specs S1-S8 describe the retired store/CLI and are superseded by S9, the v1.0.0 contract.
+
+  ## What was kept
+
+  Every retired requirement keeps its statement, its criteria wording and its store evidence under
+  a `Retired evidence` section in its own file. Nothing is deleted from the record; the state is
+  `dropped` and the reason is on the item.

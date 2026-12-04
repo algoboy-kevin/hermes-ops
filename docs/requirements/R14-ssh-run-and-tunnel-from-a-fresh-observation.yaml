@@ -1,0 +1,37 @@
+id: R14
+title: "ssh, run and tunnel from a fresh observation"
+statement: "When ssh, run or tunnel is invoked for a card, the system shall refresh a cloud observation older than five minutes, connect with the declared key pointer, login user and route, seed the host key for a new incarnation, and refuse a card that is not running naming its state."
+rationale: "Owner: actionables for tunneling and ssh. EC2 addresses change on every start."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut."
+features: [F6]
+needs: []
+blocked: false
+criteria:
+  - id: R14.1
+    text: "Given a stopped card, when ssh is invoked, then it exits 1 naming the state stopped and starts no connection."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R14.2
+    text: "Given a stub whose address changed since the last sync, when tunnel is invoked, then the command line built uses the new address."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R14.3
+    text: "Given a live running card (owner approval), when tunnel -L is invoked, then the forwarded port answers."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card); wording only, rewrite when the v0.2.0 slice is opened | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R14.1` was `passed` citing: "assert err == "refused: %s is stopped; ssh needs running; try: hermes ops show %s\n" % (" -- tests/test_cli_access.py:132
+  - `R14.2` was `passed` citing: "assert "10.0.0.9" in out and "10.0.0.4" not in out" -- tests/test_cli_access.py:394
+  - `R14.3` was `passed` citing: owner acceptance 2026-11-29 (card OPS-23): tunnel -L 13000:localhost:3000 on gms-storage1-fit, forwarded port answered (owner ran it in the real account)

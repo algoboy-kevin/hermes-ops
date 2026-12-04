@@ -1,0 +1,31 @@
+id: R34
+title: "Read-only agent tools"
+statement: "The system shall register the agent tools ops_list, ops_show, ops_lint and ops_sync_proposal that return the same JSON as the matching CLI verbs, and no tool shall write a card, apply a proposal, start, stop or run anything."
+rationale: "Owner 2026-11-28 intake: read-only agent tools."
+priority: must
+phase: "v0.2.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F11]
+needs: []
+blocked: false
+criteria:
+  - id: R34.1
+    text: "Given the registered plugin, when its agent tools are listed, then ops_list, ops_show, ops_lint and ops_sync_proposal exist and none of them can write a card, apply a proposal, start, stop or run."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R34.2
+    text: "Given a seeded store, when each tool is called, then its result equals the matching --json CLI output, and given no store file it returns an empty result and creates no file."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-28, v0.2.0 intake OPS-19: plan id in the CLI only, deploy/fetch to v0.3.0, run on any card with a per-card forbid flag, sync scans all enabled regions, agent surface in) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R34.1` was `passed` citing: "assert {entry[0] for entry in tools.TOOLS} == TOOL_NAMES" -- tests/test_agent_tools.py:141
+  - `R34.2` was `passed` citing: "assert tool_out == out, (name, args)" -- tests/test_agent_tools.py:380

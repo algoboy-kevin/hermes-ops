@@ -1,0 +1,19 @@
+id: F7
+title: "Start and stop with plan ids"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S3, S3]
+requirements: [R15, R16]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  start and stop default to a dry run that prints a plan id; --yes needs that id; live state is re-read; shared stacks and services are listed; the new address is recorded.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.

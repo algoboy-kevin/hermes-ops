@@ -1,0 +1,25 @@
+id: R17
+title: "Cloud-bound verbs answer NOT IMPLEMENTED"
+statement: "The system shall answer sync, check, ssh, run, tunnel, start, stop, destroy and create with NOT IMPLEMENTED and exit 2 and shall never call a cloud provider or open a connection in v0.1.0."
+rationale: "D4: destroy and create are deferred; the loudest stub is safer than a silent verb."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F8]
+needs: []
+blocked: false
+criteria:
+  - id: R17.1
+    text: "Given the v0.1.0 CLI, when any of those verbs is invoked, then it exits 2 with NOT IMPLEMENTED and the test process spawned no subprocess and opened no socket."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, OPS-2 intake rulings D1-D6 and v0.1.0 scope form); re-scoped 2026-11-27 (owner: cloud sync to v0.2.0, the agent writes state through hermes ops, record = card) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R17.1` was `passed` citing: "assert "NOT IMPLEMENTED in v0.2.0" in err, verb" -- tests/test_cli.py:507

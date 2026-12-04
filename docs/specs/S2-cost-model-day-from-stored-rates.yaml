@@ -1,0 +1,38 @@
+id: S2
+title: "Cost model: $/day from stored rates"
+summary: "Two stored rates per card plus a source tag; current $/day computed from state; display and fleet aggregate."
+state: superseded
+superseded_by: S9
+requirements: [R10]
+needs: []
+paths: []
+blocked: false
+body: |
+  # S2 Cost model: $/day from stored rates
+
+  Always an **estimate**, never billing. In v0.1.0 nothing is looked up: the agent or the owner writes two rates per card and the plugin computes the current figure from the card's state.
+
+  ## 1. Stored inputs (on the card, see S1)
+
+  `running_rate` and `stopped_rate` in dollars per day, and `rate_source` = `api` (read from a provider), `catalog` (copied from a public price list) or `manual` (typed by the owner; wins over the others). A null rate means unknown. The agent writes rates with `set` and must state where the number came from in `--note`; it never writes one from memory (a price from memory is a guess, label it `manual` only when the owner gave it).
+
+  ## 2. Current $/day
+
+  | State | $/day |
+  |---|---|
+  | running | `running_rate` |
+  | stopped | `stopped_rate` |
+  | drafted, destroyed | 0 |
+
+  The provider differences live in the stored rates, not in code: an EC2 card's stopped rate is its volume cost, a droplet's stopped rate equals its running rate because a powered-off droplet still bills. The skill says so (S4).
+
+  ## 3. Display and aggregates
+
+  - Each figure prints as `$1.20/day (manual)`; unknown prints `?`.
+  - Fleet `$/day` = sum of known current figures; list ends with `fleet: $X/day (estimate), N cards, M unpriced`. A projected monthly figure is not shown in v0.1.0.
+  - Not modelled: snapshots, backups, data transfer, public address charges unless the owner folds them into a rate, taxes, credits.
+
+  ## Open decisions
+
+  - Whether `list` should also show the cost for `destroyed` cards (proposed: hidden by default, `--all` shows them with 0).
+  - Computed price lookup (catalog refresh, provider price APIs) arrives with cloud sync in v0.2.0, and writes the same two fields with `rate_source` api or catalog.

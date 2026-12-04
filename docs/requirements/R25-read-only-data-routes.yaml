@@ -1,0 +1,43 @@
+id: R25
+title: "Read-only data routes"
+statement: "The plugin API shall expose only GET routes (cards and card detail), shall open the database read-only without creating any file, shall answer empty lists when no store exists and a clear error when the store is newer than the code, and shall compute $/day, stale and mismatch with the same functions as the CLI list."
+rationale: "The agent is the only writer; the page must never be a second write path or a second implementation of the cost rule."
+priority: must
+phase: "v0.1.0"
+state: dropped
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+features: [F10]
+needs: []
+blocked: false
+criteria:
+  - id: R25.1
+    text: "Given the plugin router, when its routes are listed, then every route method is GET."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R25.2
+    text: "Given no database file, when each route is requested, then it answers an empty payload and no file or directory is created."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R25.3
+    text: "Given a database newer than the code, when a route is requested, then it answers a clear error and the file bytes are unchanged."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+  - id: R25.4
+    text: "Given one seeded store, when the API values for $/day, stale and mismatch are compared with hermes ops list --json, then they are equal."
+    state: not_run
+    evidence_level: none
+    evidence: ""
+body: |
+  ## Notes
+
+  origin: owner (2026-11-27, UI design round: page like hermes product, card modal, reserved disabled v0.2.0 buttons) | Retired 2026-12-03: historical v0.1/v0.2 SQLite and agent surface; superseded by hermes-ops v1.0.0 UI-only viewer over james (PRD DOC1). v0.2.0 was never cut.
+
+  ## Retired evidence (store record)
+
+  - `R25.1` was `passed` citing: "assert methods <= {"GET", "HEAD"}, methods" -- tests/test_criteria_api.py:66
+  - `R25.2` was `passed` citing: "assert not home.exists()  # a GET never creates the file or its directory" -- tests/test_plugin_api.py:348
+  - `R25.3` was `passed` citing: "assert "upgrade the plugin" in response.json()["error"]" -- tests/test_plugin_api.py:410
+  - `R25.4` was `passed` citing: "assert mine[name]["dollars_per_day"] == card["dollars_per_day"], name" -- tests/test_plugin_api.py:256

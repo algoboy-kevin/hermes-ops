@@ -1,0 +1,19 @@
+id: F3
+title: "Untracked instances and adopt"
+layer: "core"
+state: cut
+state_reason: "retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist."
+needs: []
+optional_needs: []
+specs: [S3, S3, S8]
+requirements: [R9, R29, R40]
+paths: []
+blocked: false
+body: |
+  ## Outcome
+
+  Sync lists cloud instances with no card and adopt turns one into a drafted card. Boundary: adopt never starts, stops or tags the instance.
+
+  ## Retired
+
+  retired by the v1.0.0 re-scope: the private store, the CLI verbs and the agent surface this described were deleted in OPS-40/OPS-41, and the v1.0.0 PRD (DOC1 §3) rules the v0.1/v0.2 corpus historical. Criteria keep their store wording; the evidence they cited pointed at test files that no longer exist.
