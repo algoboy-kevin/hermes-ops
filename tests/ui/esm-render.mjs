@@ -649,11 +649,21 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(text(within(gms, "tile-name")[0]).trim() === "gms-recorder", "R4: the tile shows the card name")
   check(text(within(gms, "tile-adapter")[0]).trim() === "digitalocean", "R4: the tile shows the adapter")
   check(text(within(gms, "tile-state")[0]).includes("Running"), "R4: the tile shows the state label")
-  check(text(within(gms, "chip-cost")[0]).trim() === "1.20/day",
-    "R4: the cost chip is james' string plus /day (got " + JSON.stringify(text(within(gms, "chip-cost")[0])) + ")")
+  check(text(within(gms, "chip-cost")[0]).trim() === "$1.20 /day",
+    "R45.8: a priced chip is james' string with a $ prefix and a /day unit (got " +
+    JSON.stringify(text(within(gms, "chip-cost")[0])) + ")")
   const storage = tileOf("gms-storage1-fit")
-  check(text(within(storage, "chip-cost")[0]).trim() === "?",
-    "R4: an unpriced card keeps james' ? (got " + JSON.stringify(text(within(storage, "chip-cost")[0])) + ")")
+  check(text(within(storage, "chip-cost")[0]).trim() === "? /day",
+    "R45.8: an unpriced chip carries its unit (got " +
+    JSON.stringify(text(within(storage, "chip-cost")[0])) + ")")
+  check(String(within(storage, "chip-cost")[0].props.title).includes("no declared rate"),
+    "R45.8: the unpriced chip's title says why there is no number")
+  check(within(gms, "tile-adapter")[0].props.className.includes("rounded-full"),
+    "R45.8: the adapter is a chip, not a caption")
+  check(String(within(gms, "tile-adapter")[0].props.title).includes("adapter"),
+    "R45.8: the adapter chip names its source")
+  // no bare `?` anywhere on the page
+  check(!all((node) => text(node).trim() === "?").length, "R45.8: no bare `?` is rendered")
   check(String(gms.props["data-state"]) === "running", "R4: the tile carries data-state")
   // no derived marks survive: no mount, drift, liveness, mismatch or observed chip on a tile
   for (const id of ["chip-mount", "chip-drift", "chip-dead", "chip-mismatch", "chip-observed", "chip-more"]) {
@@ -715,7 +725,7 @@ route = registered.find((contribution) => contribution.area === "routes")
   const detail = DETAIL["gms-recorder"]
   check(text(one("dialog-title")).trim() === detail.card.name, "R6: the dialog title is show.card.name")
   check(text(one("dialog-state")).includes("Running"), "R6: the dialog shows observed.state")
-  check(text(one("dialog-cost")).trim() === "1.20/day", "R6: the dialog shows show.cost_per_day")
+  check(text(one("dialog-cost")).trim() === "$1.20 /day", "R6: the dialog shows show.cost_per_day, with its unit")
   check(text(one("dialog-adapter")).trim() === "digitalocean", "R6: the header shows show.card.adapter")
 
   const declared = byId("declared-row")
@@ -734,6 +744,13 @@ route = registered.find((contribution) => contribution.area === "routes")
   const address = observed.find((node) => node.props["data-key"] === "address")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
     "R6: observed.address is verbatim")
+
+  // OPS-52 / R45.9: the one shortened value is a unit conversion of james' own string
+  const specsRow = observed.find((node) => node.props["data-key"] === "specs")
+  check(Boolean(specsRow) &&
+    text(within(specsRow, "observed-value")[0]).trim() === "1 vCPU \u00b7 1 GiB",
+    "R45.9: `1 vCPU / 1024 MiB` reads `1 vCPU · 1 GiB` (got " +
+    JSON.stringify(specsRow ? text(within(specsRow, "observed-value")[0]).trim() : null) + ")")
 
   // the change log is the left pane's Activity tab: a compact row per entry, source on expand
   const changes = within(one("change-log"), "change-row")
@@ -830,7 +847,7 @@ route = registered.find((contribution) => contribution.area === "routes")
   check(value("address") === "\u2014", "R7: an empty observed.address reads as the em dash")
   check(value("running_build") === "\u2014", "R7: an empty RunningBuild reads as the em dash")
   check(value("state") === "stopped", "R7: observed.state is verbatim")
-  check(text(one("dialog-cost")).trim() === "?", "R7: an unpriced card keeps james' ?")
+  check(text(one("dialog-cost")).trim() === "? /day", "R7: an unpriced card says `? /day`")
 
   const declaredKey = (key) => {
     const row = byId("declared-row").find((node) => node.props["data-key"] === key)

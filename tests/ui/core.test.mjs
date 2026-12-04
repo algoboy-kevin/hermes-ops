@@ -155,11 +155,12 @@ test("test_active_filter_count", () => {
 
 // ------------------------------------------------------------------ dayCost
 test("test_day_cost_prints_james_value_without_arithmetic", () => {
-  // the strings james sent, with /day after a price and `?` kept as `?`
-  assert.equal(core.dayCost(byId["gms-recorder"].cost_per_day), "1.20/day")
-  assert.equal(core.dayCost("?"), "?")
-  assert.equal(core.dayCost("0.00"), "0.00/day")
-  assert.equal(core.dayCost("12"), "12/day")
+  // OPS-52: the chip always carries its unit. A price is james' own string after a `$`;
+  // an unpriced card says `? /day` so a bare glyph can never read as a broken value.
+  assert.equal(core.dayCost(byId["gms-recorder"].cost_per_day), "$1.20 /day")
+  assert.equal(core.dayCost("?"), "? /day")
+  assert.equal(core.dayCost("0.00"), "$0.00 /day")
+  assert.equal(core.dayCost("12"), "$12 /day")
   // an absent field is omitted, never turned into `?` (that is james' value, not the page's)
   assert.equal(core.dayCost(null), "")
   assert.equal(core.dayCost(undefined), "")
@@ -167,7 +168,8 @@ test("test_day_cost_prints_james_value_without_arithmetic", () => {
   // nothing is rounded or reformatted
   for (const card of cards) {
     const text = core.dayCost(card.cost_per_day)
-    assert.ok(text === "" || text === "?" || text === card.cost_per_day + "/day", card.id + ": " + text)
+    assert.ok(text === "" || text === "? /day" || text === "$" + card.cost_per_day + " /day",
+      card.id + ": " + text)
   }
 })
 
