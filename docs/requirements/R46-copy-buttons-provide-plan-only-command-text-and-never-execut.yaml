@@ -24,7 +24,7 @@ criteria:
     text: "clipboard writes stay at one and copy is disabled when the address is empty"
     state: passed
     evidence_level: unit
-    evidence: "\"def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:\" -- tests/test_desktop_assets.py:211"
+    evidence: '"def test_plugin_js_uses_no_timers_and_clipboard_only_in_the_dialog_copy() -> None:" -- tests/test_desktop_assets.py:213'
   - id: R46.4
     text: "commandModel node tests pass"
     state: passed

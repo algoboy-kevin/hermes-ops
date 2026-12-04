@@ -19,7 +19,7 @@ criteria:
     text: "repo-wide grep for ops_list/ops_show/ops_lint/ops_sync_proposal/session hint/hermes ops returns none in shipped files"
     state: passed
     evidence_level: unit
-    evidence: "\"def test_no_agent_surface_strings_in_the_page_or_its_fixtures() -> None:\" -- tests/test_desktop_assets.py:315"
+    evidence: '"def test_no_agent_surface_strings_in_the_page_or_its_fixtures() -> None:" -- tests/test_desktop_assets.py:317'
   - id: R44.3
     text: "version 1.0.0 in plugin.yaml, dashboard/manifest.json and desktop/plugin.js with a parity test"
     state: passed
