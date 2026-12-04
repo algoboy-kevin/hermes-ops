@@ -12,6 +12,10 @@
     ],
     "declared": {
       "desired_build": "",
+      "desired_builds": {
+        "gmd": "v0.3.1",
+        "gms": "v0.2.0"
+      },
       "hourly_rate": "0.05",
       "keep": false,
       "key_pointer": "",
@@ -32,7 +36,17 @@
       "running_build": "82ddc55",
       "size": "s-1vcpu-1gb",
       "specs": "1 vCPU / 1024 MiB",
-      "state": "running"
+      "state": "running",
+      "workloads": [
+        {
+          "name": "gms",
+          "version": "v0.1.2-dev-aff9ff8"
+        },
+        {
+          "name": "gmd",
+          "version": "v0.3.1"
+        }
+      ]
     },
     "scope": null,
     "watch": null

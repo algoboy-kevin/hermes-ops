@@ -83,7 +83,8 @@ test("test_shown_text_and_present", () => {
 // ------------------------------------------------------------ declaredRows
 test("test_declared_rows_omit_empty_fields_in_schema_order", () => {
   const gms = dialogModel.declaredRows(GMS.card)
-  assert.deepEqual(gms.map((row) => row.key), ["purpose", "keep", "port", "hourly_rate", "rate_source"])
+  assert.deepEqual(gms.map((row) => row.key),
+    ["purpose", "keep", "port", "hourly_rate", "rate_source", "desired_builds"])
   const value = (rows, key) => rows.find((row) => row.key === key).value
   assert.equal(value(gms, "purpose"), "record calls")
   assert.equal(value(gms, "keep"), "false", "a false Keep is a value, not an empty field")
@@ -137,7 +138,7 @@ test("test_notes_text_is_the_one_notes_value_or_nothing", () => {
 test("test_observed_rows_always_render_and_dash_the_empty", () => {
   const rows = dialogModel.observedRows(GMS.card)
   assert.deepEqual(rows.map((row) => row.key),
-    ["state", "address", "size", "specs", "running_build", "provider_id"])
+    ["state", "address", "size", "specs", "running_build", "provider_id", "workloads"])
   const value = (key) => rows.find((row) => row.key === key).value
   assert.equal(value("state"), "running")
   assert.equal(value("address"), "10.0.0.4")
@@ -260,7 +261,7 @@ test("test_the_computed_renderers_are_not_in_the_model", () => {
     "VERB_STANDALONE",
     "activityRows", "changeRows", "declaredRows", "detailTitle", "findingRows", "isCloseKey",
     "notesText", "observedRows", "present", "relativeTime", "shown", "sourceLine", "specsShort",
-    "text", "verbParts", "watchText"
+    "text", "verbParts", "watchText", "workloadList"
   ])
 })
 
@@ -336,4 +337,34 @@ test("test_specs_shorten_by_unit_conversion_only", () => {
   assert.equal(size.value, "t4g.large", "size stays verbatim")
   const empty = dialogModel.observedRows({ observed: { specs: "" } }).find((row) => row.key === "specs")
   assert.equal(empty.value, dialogModel.DASH)
+})
+
+test("test_workload_rows_come_from_the_members_james_sends", () => {
+  // declared.desired_builds: a name-keyed map, printed as one line, versions verbatim
+  const declared = dialogModel.declaredRows({
+    declared: { purpose: "p", desired_builds: { gms: "v0.2.0", grafana: "11.2.0" } }
+  })
+  const builds = declared.find((row) => row.key === "desired_builds")
+  assert.ok(builds, "declared.desired_builds renders a Workloads row")
+  assert.equal(builds.label, "Workloads")
+  assert.equal(builds.value, "gms v0.2.0 \u00b7 grafana 11.2.0")
+
+  // observed.workloads: a list, kept in file order, never sorted and never converted
+  const observed = dialogModel.observedRows({
+    observed: { state: "running", workloads: [
+      { name: "gms", version: "v0.1.2-dev-aff9ff8" },
+      { name: "gmd", version: "v0.3.1" }
+    ] }
+  })
+  const workloads = observed.find((row) => row.key === "workloads")
+  assert.ok(workloads, "observed.workloads renders a Workloads row")
+  assert.equal(workloads.value, "gms v0.1.2-dev-aff9ff8 \u00b7 gmd v0.3.1")
+
+  // absence is no row at all — james omits the members, so the page invents no dash
+  assert.equal(dialogModel.declaredRows({ declared: {} })
+    .some((row) => row.key === "desired_builds"), false)
+  assert.equal(dialogModel.observedRows({ observed: {} })
+    .some((row) => row.key === "workloads"), false)
+  assert.equal(dialogModel.workloadList(undefined), "")
+  assert.equal(dialogModel.workloadList({}), "")
 })

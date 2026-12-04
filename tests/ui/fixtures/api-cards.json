@@ -1,17 +1,29 @@
 {
   "cards": [
     {
+      "account": "default",
       "adapter": "digitalocean",
       "cost_per_day": "1.20",
       "id": "gms-recorder",
       "name": "gms-recorder",
+      "path": "machines/gms-recorder.yaml",
+      "region": "sgp1",
+      "size": "s-1vcpu-1gb",
+      "specs": "1 vCPU / 1024 MiB",
+      "stale": false,
       "state": "running"
     },
     {
+      "account": "default",
       "adapter": "aws",
       "cost_per_day": "?",
       "id": "gms-storage1-fit",
       "name": "gms-storage1-fit",
+      "path": "machines/gms-storage1-fit.yaml",
+      "region": "ap-northeast-1",
+      "size": "t4g.large",
+      "specs": "2 vCPU / 7802 MiB",
+      "stale": true,
       "state": "stopped"
     }
   ],

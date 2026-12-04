@@ -34,17 +34,17 @@ criteria:
     text: "the card dialog renders Activity and Comments as tabs; the Activity count equals len(change_log) and Comments is rendered disabled, unfocusable and without a count"
     state: passed
     evidence_level: unit
-    evidence: '""R45.5: the Activity tab carries the change_log count (got " + JSON.stringify(text(one("tab-activity")).trim()) + ")")" -- tests/ui/esm-render.mjs:774'
+    evidence: '""R45.5: the Activity tab carries the change_log count (got " + JSON.stringify(text(one("tab-activity")).trim()) + ")")" -- tests/ui/esm-render.mjs:777'
   - id: R45.6
     text: "a collapsed activity row shows the verb phrase, the field and the date only; no substring of `how` renders until the row is expanded, and the expanded line equals `how` byte for byte"
     state: passed
     evidence_level: unit
-    evidence: '""R45.6: the source line is `how` verbatim (got " + JSON.stringify(text(source[0])) + ")")" -- tests/ui/esm-render.mjs:793'
+    evidence: '""R45.6: the source line is `how` verbatim (got " + JSON.stringify(text(source[0])) + ")")" -- tests/ui/esm-render.mjs:796'
   - id: R45.7
     text: "an empty `change_log[].at` renders `no date` and an RFC3339 `at` renders a relative time with the raw stamp in the title"
     state: passed
     evidence_level: unit
-    evidence: '"test("test_relative_time_reads_the_stamp_it_is_given", () => {" -- tests/ui/dialog.test.mjs:279'
+    evidence: '"test("test_relative_time_reads_the_stamp_it_is_given", () => {" -- tests/ui/dialog.test.mjs:280'
   - id: R45.8
     text: "a fleet tile shows its adapter as a chip and a cost chip that always carries a unit; `cost_per_day` of `?` renders `? /day` with a no-declared-rate tooltip and no bare `?` is rendered anywhere"
     state: passed
@@ -54,7 +54,38 @@ criteria:
     text: "the Observed Specs value is a pure unit conversion or the payload verbatim: `7802 MiB` renders `7.6 GiB`, `8192 MiB` renders `8 GiB`, an unmatched string renders unchanged, and no value is rounded"
     state: passed
     evidence_level: unit
-    evidence: '"test("test_specs_shorten_by_unit_conversion_only", () => {" -- tests/ui/dialog.test.mjs:318'
+    evidence: '"test("test_specs_shorten_by_unit_conversion_only", () => {" -- tests/ui/dialog.test.mjs:319'
+  - id: R45.10
+    text: "a fleet tile shows `observed.size` as its own badge, verbatim"
+    state: passed
+    evidence: '"check(text(within(storage, "tile-size")[0]).trim() === "t4g.large", "OPS-53: the tile shows observed.size verbatim")" -- tests/ui/esm-render.mjs:1049'
+    evidence_level: unit
+  - id: R45.11
+    text: "a fleet tile shows `observed.specs` shortened by unit conversion only (`2 vCPU / 7802 MiB` reads `2 vCPU · 7.6 GiB`), with the conversion named in the chip tooltip"
+    state: passed
+    evidence: '"check(text(within(storage, "chip-specs")[0]).trim() === "2 vCPU \u00b7 7.6 GiB", "OPS-53: the tile shortens specs by unit conversion only")" -- tests/ui/esm-render.mjs:1050'
+    evidence_level: unit
+  - id: R45.12
+    text: "a row whose `size` and `specs` are empty strings renders neither tile chip, never an empty one"
+    state: passed
+    evidence: '"check(tiles().every((tile) => within(tile, "chip-specs").length === 0 && within(tile, "tile-size").length === 0), "OPS-53: a card with neither member renders neither chip and no empty one")" -- tests/ui/esm-render.mjs:1057'
+    evidence_level: unit
+  - id: R45.13
+    text: "the declared pane renders one Workloads row from `declared.desired_builds`, printing each name with its version as sent"
+    state: passed
+    evidence: '"check(Boolean(declaredRow) && text(within(declaredRow, "declared-value")[0]).trim() === wantedBuilds, "OPS-53: the declared Workloads row prints name + version, as sent")" -- tests/ui/esm-render.mjs:1068'
+    evidence_level: unit
+  - id: R45.14
+    text: "the observed pane renders one Workloads row from `observed.workloads` in file order, each version verbatim and unconverted"
+    state: passed
+    evidence: '"check(Boolean(observedRow) && text(within(observedRow, "observed-value")[0]).trim() === wantedObserved, "OPS-53: the observed Workloads row keeps the list order and prints each version verbatim")" -- tests/ui/esm-render.mjs:1074'
+    evidence_level: unit
+  - id: R45.15
+    text: "a card that carries neither member renders no Workloads row in either pane — absence is no row, not a dash"
+    state: passed
+    evidence: '"check(within(one("observed-rows"), "observed-row").every((row) => row.props["data-key"] !== "workloads"), "OPS-53: no Workloads row when the card observed none")" -- tests/ui/esm-render.mjs:1080'
+    evidence_level: unit
+
 body: |
   ## Notes
 
@@ -72,8 +103,12 @@ body: |
   ruling: no operation journal exists, so buttons stay state-aware from `observed.state`
   and never animate.
 
-  Tile scope, 2026-12-04 (OPS-52): `list.cards[]` carries id, name, adapter, state, account,
-  region, path, cost_per_day and stale — no `size` and no `specs`, which james sends only on
-  `show`. Showing them on a tile would cost one extra read per tile, so the card view owns
-  them and the tile carries what a list row actually has. The list-row gap is filed on
-  go-james.
+  Tile scope, 2026-12-04. OPS-52 recorded that `list.cards[]` carried no `size`/`specs` (james
+  sent them only on `show`), so the tile could not show the machine without one extra read per
+  tile and the card view owned them. **james v1.4.0 closed that gap (R37):** every list row now
+  carries both, verbatim, so OPS-53 puts them on the tile — `observed.size` as its own badge
+  beside the adapter (rather than repeating `adapter · size` in a second line, because the
+  adapter badge already names it) and the `specs` unit conversion as a chip next to the cost.
+  A row with `""` renders no chip at all: an empty chip would read as a value. The same release
+  added `declared.desired_builds` and `observed.workloads`, which the detail panes render as one
+  Workloads row each, and omit entirely when the card holds none.

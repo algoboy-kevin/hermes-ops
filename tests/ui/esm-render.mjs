@@ -740,7 +740,10 @@ route = registered.find((contribution) => contribution.area === "routes")
     "R6: declared.purpose is printed verbatim")
 
   const observed = byId("observed-row")
-  check(observed.length === 6, "R6: all six Observed rows render (got " + observed.length + ")")
+  // the six §2.2 fields, plus the v1.4.0 workloads row when the card carries one
+  const wantedObservedRows = 6 + (detail.card.observed.workloads ? 1 : 0)
+  check(observed.length === wantedObservedRows,
+    "R6: every Observed row renders (got " + observed.length + ", want " + wantedObservedRows + ")")
   const address = observed.find((node) => node.props["data-key"] === "address")
   check(text(within(address, "observed-value")[0]).trim() === "10.0.0.4",
     "R6: observed.address is verbatim")
@@ -1035,6 +1038,47 @@ route = registered.find((contribution) => contribution.area === "routes")
     "R11: Cancel closes only the action dialog")
   check(clipboardWrites.length === 1, "R11: opening and cancelling copy nothing extra")
   noRenderErrors("R11")
+}
+
+
+// ========================================================================= OPS-53 tile shape + workloads
+{
+  // james v1.4.0 list rows carry size and specs, so the tile can say what the machine is.
+  await open({})
+  const storage = tileOf("gms-storage1-fit")
+  check(text(within(storage, "tile-size")[0]).trim() === "t4g.large", "OPS-53: the tile shows observed.size verbatim")
+  check(text(within(storage, "chip-specs")[0]).trim() === "2 vCPU \u00b7 7.6 GiB", "OPS-53: the tile shortens specs by unit conversion only")
+  check(String(within(storage, "chip-specs")[0].props.title).includes("no rounding"), "OPS-53: the specs chip says how the value was converted")
+
+  // A row that never observed them renders no chip at all: an empty chip would read as a value.
+  const blank = JSON.parse(JSON.stringify(CARDS))
+  blank.cards.forEach((entry) => { entry.size = ""; entry.specs = "" })
+  await open({ cardsPayload: blank })
+  check(tiles().every((tile) => within(tile, "chip-specs").length === 0 && within(tile, "tile-size").length === 0), "OPS-53: a card with neither member renders neither chip and no empty one")
+
+  // The detail panes carry the two v1.4.0 members as their own rows.
+  await open({})
+  await clickNode(tileOf("gms-recorder"), "OPS-53: open gms-recorder")
+  const recorder = DETAIL["gms-recorder"].card
+  const wantedBuilds = Object.keys(recorder.declared.desired_builds)
+    .map((name) => name + " " + recorder.declared.desired_builds[name]).join(" \u00b7 ")
+  const declaredRow = within(one("declared-rows"), "declared-row")
+    .find((row) => row.props["data-key"] === "desired_builds")
+  check(Boolean(declaredRow), "OPS-53: the declared pane has a Workloads row")
+  check(Boolean(declaredRow) && text(within(declaredRow, "declared-value")[0]).trim() === wantedBuilds, "OPS-53: the declared Workloads row prints name + version, as sent")
+  const wantedObserved = recorder.observed.workloads
+    .map((entry) => entry.name + " " + entry.version).join(" \u00b7 ")
+  const observedRow = within(one("observed-rows"), "observed-row")
+    .find((row) => row.props["data-key"] === "workloads")
+  check(Boolean(observedRow), "OPS-53: the observed pane has a Workloads row")
+  check(Boolean(observedRow) && text(within(observedRow, "observed-value")[0]).trim() === wantedObserved, "OPS-53: the observed Workloads row keeps the list order and prints each version verbatim")
+
+  // A card that holds neither member has no such row — absence is no row, not a dash.
+  await click("dialog-close", "OPS-53: close gms-recorder")
+  await clickNode(tileOf("gms-storage1-fit"), "OPS-53: open gms-storage1-fit")
+  check(within(one("declared-rows"), "declared-row").every((row) => row.props["data-key"] !== "desired_builds"), "OPS-53: no Workloads row when the card declares none")
+  check(within(one("observed-rows"), "observed-row").every((row) => row.props["data-key"] !== "workloads"), "OPS-53: no Workloads row when the card observed none")
+  noRenderErrors("OPS-53")
 }
 
 // --------------------------------------------------------------------------- verdict
